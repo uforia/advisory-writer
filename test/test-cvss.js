@@ -1,5 +1,6 @@
 /* Test harness: verifies CVSS-parsing tegen echte NVD API 2.0 payloadvormen.
-   Run: npm test   of   node --test test/   (offline — payloads ingebed) */
+   Run: npm test   (offline — payloads ingebed). Niet `node --test test/`:
+   Node 24 leest een kale mapnaam als module-entry (MODULE_NOT_FOUND). */
 "use strict";
 const { test: tapTest } = require("node:test");
 

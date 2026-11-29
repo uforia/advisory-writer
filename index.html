@@ -48,23 +48,31 @@
         </select>
       </div>
       <div>
-        <label for="taal-select" data-i18n-html="label.taal">Beschrijvingstaal <span class="hint">(taal van de opgehaalde CVE-beschrijvingen; de brief zelf blijft Nederlands)</span></label>
+        <label for="taal-select" data-i18n-html="label.taal">Beschrijvingstaal <span class="hint">(taal van de opgehaalde CVE-beschrijvingen; de brief volgt eigen keuze bij „Taal brief”)</span></label>
         <select id="taal-select" data-i18n-title="taal.title" title="Welk beschrijvingsexemplaar van de CVE's op de kaarten en in Technische Details komt; bij ontbreken van de voorkeurstaal valt dit terug op Engels en dan op de eerste beschrijving">
           <option value="auto" data-i18n="opt.taal.auto">Automatisch (browsertaal)</option>
           <option value="nl" data-i18n="opt.taal.nl">Nederlands (waar beschikbaar)</option>
           <option value="en" data-i18n="opt.taal.en">Engels</option>
         </select>
       </div>
-      <!-- Volledige meertaligheid (optie 2): onafhankelijke keuzes. Dit veld
-           vertaalt de bediening (woordenboek UI_TEKSTEN + data-i18n); het
-           veld hierboven bepaalt alleen de taal van de CVE-beschrijvingen.
-           De advisory-brief zelf blijft in beide standen Nederlands. -->
+      <!-- Volledige meertaligheid (optie 2 + punt 9): drie onafhankelijke
+           keuzes. Dit veld vertaalt de bediening (woordenboek UI_TEKSTEN +
+           data-i18n); het veld hierboven bepaalt alleen de taal van de
+           CVE-beschrijvingen; het veld eronder de taal van de brief
+           (woordenboek BRIEF_TEKSTEN met B()/briefTaal()). -->
       <div>
-        <label for="ui-taal" data-i18n-html="label.uitaal">Interfacetaal <span class="hint">(taal van de app; de advisory-brief blijft Nederlands)</span></label>
+        <label for="ui-taal" data-i18n-html="label.uitaal">Interfacetaal <span class="hint">(taal van de app; de brief volgt eigen keuze bij „Taal brief”)</span></label>
         <select id="ui-taal" data-i18n-title="uitaal.title" title="Taal van bediening, statusmeldingen en CVE-kaarten; de advisory en de CVE-beschrijvingen volgen eigen keuzes">
           <option value="auto" data-i18n="opt.uitaal.auto">Automatisch (browsertaal)</option>
           <option value="nl" data-i18n="opt.uitaal.nl">Nederlands</option>
           <option value="en" data-i18n="opt.uitaal.en">English</option>
+        </select>
+      </div>
+      <div>
+        <label for="brief-taal" data-i18n-html="label.brieftaal">Taal brief <span class="hint">(taal van de gegenereerde advisory; bediening en CVE-beschrijvingen volgen eigen keuzes)</span></label>
+        <select id="brief-taal" data-i18n-title="brieftaal.title" title="Taal van de gegenereerde advisory: titel, koppen, standaardimpact, standaardadviezen en afsluiting; eigen ingevulde veldteksten en een externe disclaimer.md worden niet vertaald">
+          <option value="nl" data-i18n="opt.brieftaal.nl">Nederlands</option>
+          <option value="en" data-i18n="opt.brieftaal.en">English</option>
         </select>
       </div>
     </div>
@@ -189,7 +197,7 @@
   <a href="https://cveproject.github.io/docs/api" target="_blank">CVE Program API</a> &middot;
   <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank">CISA KEV</a> (actief misbruik) &middot;
   <a href="https://api.first.org/data/v1/epss" target="_blank">FIRST EPSS</a> (exploitkans).
-  Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux en Arch Linux komen uit de NVD-referenties). PDF-export via
+  Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux, Arch Linux, de Amazon ALAS-console en Oracle Linux komen uit de NVD-referenties). PDF-export via
   <a href="https://github.com/parallax/jsPDF" target="_blank">jsPDF</a> en, voor de download met HTML-opmaak, <a href="https://html2canvas.hertzen.com/" target="_blank">html2canvas</a> (CDN's; de printdialoog blijft de terugval).</p>
 </footer>
 

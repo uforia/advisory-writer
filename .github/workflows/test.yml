@@ -1,0 +1,52 @@
+# Continue integratie voor advisory-writer (punt 4 van de inventarisatie van
+# 28-11-2026). De enige check is de testsuite zelf: `npm test` draait de vijf
+# testbestanden expliciet (zie package.json), exact dezelfde commando's als
+# lokaal.
+#
+# Node-versie: een matrix over 22 en 24. 22 is de oudste ondersteunde LTS,
+# 24 de versie waarop lokaal wordt geverifieerd. Die tweede is geen luxe: op
+# Node 24 bleek `node --test test/` (kale mapnaam) te falen met
+# MODULE_NOT_FOUND, terwijl 22 die vorm nog slikt. Zonder de 24-run in CI zou
+# zo'n regressie pas op de werkplek opduiken.
+#
+# Geen install-stap: de app heeft nul runtime-afhankelijkheden (zie README),
+# dus er is niets te `npm install`.
+#
+# Aanname: de repo staat op GitHub met `main` als standaardbranch. Voor
+# GitLab hoort dit in `.gitlab-ci.yml`; Gitea/Forgejo Actions accepteert dit
+# bestand ongewijzigd op `.gitea/workflows/test.yml`.
+#
+# De acties staan op commit-SHA met de versie als commentaar erachter, niet
+# op een major-tag. Een tag kan door de eigenaar worden verplaatst; een SHA
+# niet. Zelfde afweging als de SRI-hashes op de CDN-scripts in index.html.
+# Bijwerken: `git ls-remote --tags https://github.com/actions/checkout v5`
+# geeft de SHA van de tag (via de API: /repos/actions/checkout/git/ref/tags/v5).
+
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# De workflow leest alleen de repo; de standaardtoken heeft meer rechten
+# (schrijven) dan checkout nodig heeft. Zelfde afweging als de SRI-hashes op
+# de CDN-scripts: geef niet meer weg dan nodig.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm run lint
+      - run: npm test

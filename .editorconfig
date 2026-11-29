@@ -1,0 +1,21 @@
+# Editor-afspraken voor advisory-writer.
+# Een bron van waarheid voor inspringing en regeleinden, zodat een editor
+# niet stilzwijgend een heel bestand herformatteert. De code is met de hand
+# geschreven en volgt de bestaande stijl: 2 spaties, geen tabs, LF.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+# Regeleinden in Markdown zijn betekenisvol (harde regeleinden in de
+# briefteksten en tabellen); niet automatisch strippen.
+trim_trailing_whitespace = false
+
+[*.yml]
+indent_size = 2

@@ -27,7 +27,8 @@
    Distributeurtrackers: de advisory sluit een vaste set controlelinks per
    CVE-nummer af (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en
    Alpine), aangevuld met extra per-CVE-links uit de NVD-referenties van het
-   eigen nummer (Rocky Linux, Arch Linux); zie distributeurRegels().
+   eigen nummer (Rocky Linux, Arch Linux, Amazon ALAS-console en Oracle
+   Linux); zie distributeurRegels().
    Stroomschema: een optionele afbeelding-URL (bijv. een eigen beslisboom of
    procesplaatje) kan als beeld onder de Handelingsperspectieven & Adviezen
    worden gezet; zie stroomRegelTekst(). Een geweigerd URL-schema laat de
@@ -54,8 +55,9 @@
    vingstaal" (auto volgt de browsertaal, NL/EN vast; alleen de opgehaalde
    beschrijving volgt de keuze; zie taalVoorkeur()/kiesBeschrijving()) en
    de bediening is volledig tweetalig via het veld "Interfacetaal"
-   (woordenboek UI_TEKSTEN met T()/vertaalUi(); de advisory-brief blijft
-   Nederlands; zie uiTaal()),
+   (woordenboek UI_TEKSTEN met T()/vertaalUi(); zie uiTaal()) en de brief
+   is tweetalig via het veld "Taal brief" (woordenboek BRIEF_TEKSTEN met
+   B()/briefTaal(); standaard Nederlands; punt 9),
    CVE-fetchcache (sessionStorage), bewerkbare raw-markdown en een
    geschiedenis van de laatste advisory's, waarin elke regel een eigen naam
    kan krijgen via het labelveld naast de dropdown; de CVE-records gaan
@@ -76,14 +78,18 @@
    alleen de definitieve melding voorleest; de tab-knoppen zijn
    toggle-knoppen met aria-pressed, het API-sleutelveld is type="password"
    en de bewerkbare tekstvakken hebben een label.
-   Meertaligheid (optie 2, volledig): twee onafhankelijke keuzes. Het veld
+   Meertaligheid (optie 2 + punt 9): drie onafhankelijke keuzes. Het veld
    "Beschrijvingstaal" (#taal-select) bepaalt uit welke NVD-exemplaren de
    CVE-beschrijvingen worden gekozen (taalVoorkeur/kiesBeschrijving). Het
    veld "Interfacetaal" (#ui-taal) vertaalt de bediening: statieveel via
    data-i18n-attributen (vertaalUi), statusmeldingen, kaart- en
    geschiedenisteksten via woordenboek UI_TEKSTEN met T(); "auto" volgt de
-   browsertaal en zonder browsertaal blijft de app Nederlands. De advisory-
-   brief zelf blijft Nederlands: de brief is product, niet bediening.
+   browsertaal en zonder browsertaal blijft de app Nederlands. Het veld
+   "Taal brief" (#brief-taal, standaard Nederlands, bewust zonder auto)
+   bepaalt de taal van de advisory zelf via woordenboek BRIEF_TEKSTEN met
+   B(): de brief is product, niet bediening, dus de browser kiest hier
+   niet over. Eigen veldteksten en een extern disclaimer.md worden niet
+   vertaald; de ingebouwde disclaimer heeft twee varianten.
    ============================================================ */
 
 "use strict";
@@ -99,6 +105,8 @@ const prioriteitSelect = $("#prioriteit-select");
 const taalSelect = $("#taal-select");
 // Taalkeuze van de interface (optie 2, volledig); zie uiTaal()/vertaalUi().
 const uiTaalSelect = $("#ui-taal");
+// Taalkeuze van de brief (punt 9: tweetalige brief); zie briefTaal()/B().
+const briefTaalSelect = $("#brief-taal");
 const aankondigerInput = $("#aankondiger");
 const aankondigingDatumInput = $("#aankondiging-datum");
 const bijnaamInput = $("#bijnaam");
@@ -229,16 +237,20 @@ const UI_TEKSTEN = {
     "label.prioriteit": "Prioriteit <span class=\"hint\">(handmatig; auto = zwaarste CVSS over alle CVE's)</span>",
     "opt.pri.auto": "Automatisch (op basis van CVSS)",
     "opt.pri.laag": "Laag", "opt.pri.middel": "Middel", "opt.pri.hoog": "Hoog", "opt.pri.kritiek": "Kritiek",
-    "label.taal": "Beschrijvingstaal <span class=\"hint\">(taal van de opgehaalde CVE-beschrijvingen; de brief zelf blijft Nederlands)</span>",
+    "label.taal": "Beschrijvingstaal <span class=\"hint\">(taal van de opgehaalde CVE-beschrijvingen; de brief volgt eigen keuze bij \u201eTaal brief\u201d)</span>",
     "taal.title": "Welk beschrijvingsexemplaar van de CVE's op de kaarten en in Technische Details komt; bij ontbreken van de voorkeurstaal valt dit terug op Engels en dan op de eerste beschrijving",
     "opt.taal.auto": "Automatisch (browsertaal)",
     "opt.taal.nl": "Nederlands (waar beschikbaar)",
     "opt.taal.en": "Engels",
-    "label.uitaal": "Interfacetaal <span class=\"hint\">(taal van de app; de advisory-brief blijft Nederlands)</span>",
+    "label.uitaal": "Interfacetaal <span class=\"hint\">(taal van de app; de brief volgt eigen keuze bij \u201eTaal brief\u201d)</span>",
     "uitaal.title": "Taal van bediening, statusmeldingen en CVE-kaarten; de advisory en de CVE-beschrijvingen volgen eigen keuzes",
     "opt.uitaal.auto": "Automatisch (browsertaal)",
     "opt.uitaal.nl": "Nederlands",
     "opt.uitaal.en": "English",
+    "label.brieftaal": "Taal brief <span class=\"hint\">(taal van de gegenereerde advisory; bediening en CVE-beschrijvingen volgen eigen keuzes)</span>",
+    "brieftaal.title": "Taal van de gegenereerde advisory: titel, koppen, standaardimpact, standaardadviezen en afsluiting; eigen ingevulde veldteksten en een externe disclaimer.md worden niet vertaald",
+    "opt.brieftaal.nl": "Nederlands",
+    "opt.brieftaal.en": "English",
     "label.versie": "Advisoryversie <span class=\"hint\">(standaard 1.0; verhoog bij een herissue, bijv. 1.1)</span>",
     "label.apikey": "NVD API-sleutel <span class=\"hint\">(optioneel; verhoogt de NVD-limiet van 5 naar 50 req/30 s)</span>",
     "ph.apikey": "gratis aan te vragen op nvd.nist.gov (verplicht bij vele CVE's tegelijk)",
@@ -296,7 +308,7 @@ const UI_TEKSTEN = {
     "knop.histclear.title": "Wis de volledige geschiedenislijst (het laatste resultaat voor staatsherstel blijft apart bewaard)",
     "raw.aria": "Advisorytekst in Markdown, handmatig bewerkbaar",
     "raw.title": "Handmatig bewerkbaar; veldwijzigingen bouwen de tekst daarna niet meer over (knop 'Opnieuw genereren uit velden')",
-    "footer": "Databronnen: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (actief misbruik) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploitkans). Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux en Arch Linux komen uit de NVD-referenties). PDF-export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> en, voor de download met HTML-opmaak, <a href=\"https://html2canvas.hertzen.com/\" target=\"_blank\">html2canvas</a> (CDN's; de printdialoog blijft de terugval).",
+    "footer": "Databronnen: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (actief misbruik) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploitkans). Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux, Arch Linux, de Amazon ALAS-console en Oracle Linux komen uit de NVD-referenties). PDF-export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> en, voor de download met HTML-opmaak, <a href=\"https://html2canvas.hertzen.com/\" target=\"_blank\">html2canvas</a> (CDN's; de printdialoog blijft de terugval).",
     "knop.retry": "Probeer opnieuw",
     "knop.retry.title": "Haal alles opnieuw op: probeert uitgevallen bronnen en mislukte nummers opnieuw (geslaagde nummers komen uit de cache)",
     // ---- runtime: statusbalk, kaarten en geschiedenis ---------------------
@@ -371,16 +383,20 @@ const UI_TEKSTEN = {
     "label.prioriteit": "Priority <span class=\"hint\">(manual; auto = heaviest CVSS across all CVEs)</span>",
     "opt.pri.auto": "Automatic (based on CVSS)",
     "opt.pri.laag": "Low", "opt.pri.middel": "Medium", "opt.pri.hoog": "High", "opt.pri.kritiek": "Critical",
-    "label.taal": "Description language <span class=\"hint\">(language of the fetched CVE descriptions; the letter itself stays Dutch)</span>",
+    "label.taal": "Description language <span class=\"hint\">(language of the fetched CVE descriptions; the letter follows its own choice under \u201cLetter language\u201d)</span>",
     "taal.title": "Which description copy of the CVEs appears on the cards and in Technical Details; if the preferred language is missing it falls back to English and then to the first description",
     "opt.taal.auto": "Automatic (browser language)",
     "opt.taal.nl": "Dutch (where available)",
     "opt.taal.en": "English",
-    "label.uitaal": "Interface language <span class=\"hint\">(language of the app; the advisory letter stays Dutch)</span>",
+    "label.uitaal": "Interface language <span class=\"hint\">(language of the app; the letter follows its own choice under \u201cLetter language\u201d)</span>",
     "uitaal.title": "Language of the controls, status messages and CVE cards; the advisory and the CVE descriptions follow their own choices",
     "opt.uitaal.auto": "Automatic (browser language)",
     "opt.uitaal.nl": "Nederlands",
     "opt.uitaal.en": "English",
+    "label.brieftaal": "Letter language <span class=\"hint\">(language of the generated advisory; the controls and the CVE descriptions follow their own choices)</span>",
+    "brieftaal.title": "Language of the generated advisory: title, headings, standard impact, standard advice and closing; your own filled-in field texts and an external disclaimer.md are not translated",
+    "opt.brieftaal.nl": "Nederlands",
+    "opt.brieftaal.en": "English",
     "label.versie": "Advisory version <span class=\"hint\">(default 1.0; raise on a reissue, e.g. 1.1)</span>",
     "label.apikey": "NVD API key <span class=\"hint\">(optional; raises the NVD limit from 5 to 50 req/30 s)</span>",
     "ph.apikey": "free to request at nvd.nist.gov (required for many CVEs at once)",
@@ -438,7 +454,7 @@ const UI_TEKSTEN = {
     "knop.histclear.title": "Clear the entire history list (the last result for state restore is kept separately)",
     "raw.aria": "Advisory text in Markdown, manually editable",
     "raw.title": "Manually editable; field changes no longer rebuild the text afterwards (button 'Regenerate from fields')",
-    "footer": "Data sources: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (active exploitation) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploit probability). For product information consult the distributor trackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux and Alpine; additional per-CVE links such as Rocky Linux and Arch Linux come from the NVD references). PDF export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> and, for the download with HTML formatting, <a href=\"https://html2canvas.hertzen.com/\" target=\"_blank\">html2canvas</a> (CDNs; the print dialog remains the fallback).",
+    "footer": "Data sources: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (active exploitation) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploit probability). For product information consult the distributor trackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux and Alpine; additional per-CVE links such as Rocky Linux, Arch Linux, the Amazon ALAS console and Oracle Linux come from the NVD references). PDF export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> and, for the download with HTML formatting, <a href=\"https://html2canvas.hertzen.com/\" target=\"_blank\">html2canvas</a> (CDNs; the print dialog remains the fallback).",
     "knop.retry": "Try again",
     "knop.retry.title": "Fetch everything again: retries failed sources and failed numbers (successful numbers come from the cache)",
     // ---- runtime: statusbalk, kaarten en geschiedenis ---------------------
@@ -503,10 +519,137 @@ const UI_TEKSTEN = {
   },
 };
 
+// ==================== TWEETALIGE BRIEF (PUNT 9) ====================
+// De brief is een derde, onafhankelijke taalkeuze naast bediening en
+// beschrijvingstaal: het veld "Taal brief" (#brief-taal) bepaalt in welke
+// taal de advisory zelf is opgebouwd. De brief is product, niet bediening:
+// de keuze staat daarom vast op Nederlands tenzij de gebruiker kiest, en
+// volgt géén browsertaal (anders zou hetzelfde nummer bij twee collega's
+// in twee talen uit de bus komen zonder dat iemand dat koos). B() volgt
+// exact hetzelfde patroon als T(): eigen woordenboek (BRIEF_TEKSTEN) met
+// {placeholder}-vervanging en terugval op Nederlands per sleutel.
+// De template is woord-voor-woord uit de Nederlandse briefteksten
+// gehaald: bij keuze "nl" is de output byte-voor-byte hetzelfde als voor
+// deze optie bestond (de tests uit sectie 6, 20 en 24 bewaken dat).
+// Niet vertaald (bewuste grens): eigen ingevulde veldteksten (aanhef,
+// opening, impact, eigen handelingsperspectieven, geadresseerden), de
+// CVE-beschrijvingen (die volgen Beschrijvingstaal), prioriteitswaarden
+// uit het selectieveld en een extern disclaimer.md (één bestand, één
+// taal; de ingebouwde standaardtekst heeft wél twee varianten).
+function briefTaal() {
+  const v = (briefTaalSelect && briefTaalSelect.value) || "nl";
+  return v === "en" ? "en" : "nl"; // vaste keuze, standaard Nederlands (geen auto)
+}
+
+function B(sleutel, vervangers) {
+  const t = BRIEF_TEKSTEN[briefTaal()] || BRIEF_TEKSTEN.nl;
+  let s = t[sleutel];
+  if (s === undefined) s = BRIEF_TEKSTEN.nl[sleutel];
+  if (s === undefined) return sleutel; // ontbrekende vertaling is zichtbaar, niet onzichtbaar
+  if (vervangers) {
+    for (const k of Object.keys(vervangers)) s = s.split("{" + k + "}").join(String(vervangers[k]));
+  }
+  return s;
+}
+
+// Taalkundige stukjes van de brief-template. De Nederlandse waarden zijn
+// exact de zinnen die voor deze optie in buildMarkdown en de helper-
+// functies stonden; de Engelse waarden zijn de uitlevervariant ernaast.
+// Taaleigen vulling (hebben/zit, ledigNl) bestaat alleen in de Nederlandse
+// tak; de Engelse tekst gebruikt de stukken die hij nodig heeft.
+const BRIEF_TEKSTEN = {
+  nl: {
+    "kop.versie": "Versie:", "kop.impact": "## Impact",
+    "kop.adviezen": "## Handelingsperspectieven & Adviezen",
+    "kop.tech": "## Technische Details", "kop.disclaimer": "## Disclaimer",
+    "kwets.enkel": "kwetsbaarheid", "kwets.meer": "kwetsbaarheden",
+    "titel.kritiek": "Kritieke {kwets} in {product}",
+    "titel.belangrijk": "Belangrijke {kwets} in {product}",
+    "lett.ankondiging": "Op {datum} {hebben} {partij} een aankondiging gedaan dat er {ledigNl}{ernstigNl} {kwets} {zit} in {product}.",
+    "lett.bijnaam": " Deze {kwets} {wordt} \u201c{bijnaam}\u201d genoemd.",
+    "adv.aanwezig": "Controleer of {product} in uw omgeving aanwezig is, ook op onverwachte plekken (Docker-images, minimale Linux-installaties, embedded systemen).",
+    "adv.nietpatchen": "Indien u niet direct kunt (laten) patchen, beperk dan de bereikbaarheid van de betreffende dienst en patch zodra het kan.",
+    "adv.centraliseren": "Opent u alstublieft geen eigen interne communicatiekanalen buiten uw afdeling, maar centraliseer uw vragen richting {meldpunt}.",
+    "adv.mislukt": "{id}: controleer bij de leverancier/distributeur welke patchversie geldt \u2014 zie referenties.",
+    "adv.geblokt": "{id}: gegevens konden niet worden opgehaald \u2014 controleer het CVE-nummer en de beschikbaarheid van NVD/CVE Program.",
+    "patch.regel": "{id}: patch beschikbaar ({prod} {fix}) \u2014 zie referenties.",
+    "patch.standaardproduct": "het product",
+    "tech.mislukt": "de gegevens konden niet worden opgehaald (NVD en CVE Program API niet bereikbaar of onbekend nummer) \u2014 controleer het nummer en genereer opnieuw.",
+    "tech.type": "Type:", "tech.geraakt": "Geraakt:",
+    "tech.cvsskop": "**CVSS-scores per kwetsbaarheid:**",
+    "tech.cvsslet": "*Let op: voor {id} is alleen CVSS {versie} beschikbaar: score **{score} ({ernst})***",
+    "tech.aanvullend": "**Aanvullende informatie:**",
+    "tech.geenref": "- (geen referenties gevonden)",
+    "distr.kop": "**Distributeurtrackers (controleer de pakketstatus per distributie):**",
+    "brief.afsluiting": "Deze berichtgeving zal worden bijgewerkt indien nieuwe informatie beschikbaar komt.",
+    "brief.geadresseerden": "Deze mail is gestuurd aan: {wie}",
+    "cvss.niet": "*Niet beschikbaar*",
+    "impact.geen": "Een succesvolle aanval kan leiden tot overname van de getroffen {product}-dienst. Dit betekent mogelijk:\n\n- toegang tot, manipulatie of verlies van gegevens;\n- verstoring van de dienstverlening;\n- verdere toegang tot achterliggende systemen, afhankelijk van de positie en rechten van het getroffen systeem.",
+    "impact.rce": "Een succesvolle aanval kan leiden tot het op afstand uitvoeren van willekeurige code op een kwetsbaar systeem, zonder autorisatiestap of gebruikersinteractie (unauthenticated remote code execution). Dit betekent mogelijk:\n\n- overname van de getroffen dienst;\n- toegang tot, manipulatie of verlies van gegevens;\n- verstoring van de dienstverlening;\n- verdere toegang tot achterliggende systemen, afhankelijk van de positie en rechten van het getroffen systeem.",
+    "impact.lokaal": "Een succesvolle aanval kan {bron} leiden tot het uitvoeren van code of het uitbreiden van bevoegdheden ({rechten}, {interactie}). Dit betekent mogelijk:\n\n- overname van de dienst of uitbreiding van rechten op het systeem zelf;\n- toegang tot, manipulatie of verlies van gegevens;\n- verstoring van de dienstverlening.",
+    "impact.netwerk": "vanaf het netwerk", "impact.lokaalsysteem": "lokaal op het systeem",
+    "impact.rechten.n": "zonder rechten", "impact.rechten.l": "met lage rechten", "impact.rechten.h": "met hoge rechten",
+    "impact.interactie.n": "zonder gebruikersinteractie", "impact.interactie.a": "met gebruikersinteractie",
+    "kev.actief": "Er is actief misbruik gemeld in de CISA KEV-catalogus ({bron}, {sinds}{termijn}).",
+    "kev.poc": "Er is een exploit (proof of concept) beschikbaar, maar nog geen bevestigd actief misbruik (SSVC).",
+    "kev.geen": "Er is geen actief misbruik gemeld ({bron}).",
+    "datum.sinds": "sinds", "datum.gemeld": "gemeld", "datum.onlangs": "onlangs",
+    "datum.actiefrist": ", actiefrist {datum}",
+    "epss.regel": "EPSS-inschatting: {score}{pct} \u2014 kans op misbruik in de komende 30 dagen (FIRST EPSS{model}).",
+    "epss.pct": " ({pct}e percentiel)", "epss.model": ", model {datum}",
+    "prod.standaard": "het betreffende product", "partij.standaard": "de leverancier",
+    "meldpunt.standaard": "het CERT",
+    "en.list": " en ", "lijst.ea": "e.a.",
+  },
+  en: {
+    "kop.versie": "Version:", "kop.impact": "## Impact",
+    "kop.adviezen": "## Courses of Action & Advice",
+    "kop.tech": "## Technical Details", "kop.disclaimer": "## Disclaimer",
+    "kwets.enkel": "vulnerability", "kwets.meer": "vulnerabilities",
+    "titel.kritiek": "Critical {kwets} in {product}",
+    "titel.belangrijk": "Major {kwets} in {product}",
+    "lett.ankondiging": "On {datum}, {partij} announced {ledigEn}{ernstigEn} {kwets} in {product}.",
+    "lett.bijnaam": " This {kwets} is known as \u201c{bijnaam}\u201d.",
+    "adv.aanwezig": "Check whether {product} is present in your environment, including unexpected places (Docker images, minimal Linux installations, embedded systems).",
+    "adv.nietpatchen": "If you cannot patch (immediately) yourself, restrict the reachability of the affected service and patch as soon as possible.",
+    "adv.centraliseren": "Please do not open your own internal communication channels outside your department; direct your questions to {meldpunt}.",
+    "adv.mislukt": "{id}: check with the vendor or distributor which patch version applies \u2014 see references.",
+    "adv.geblokt": "{id}: data could not be fetched \u2014 check the CVE number and the availability of NVD/CVE Program.",
+    "patch.regel": "{id}: patch available ({prod} {fix}) \u2014 see references.",
+    "patch.standaardproduct": "the product",
+    "tech.mislukt": "the data could not be fetched (NVD and CVE Program API unreachable or unknown number) \u2014 check the number and generate again.",
+    "tech.type": "Type:", "tech.geraakt": "Affected:",
+    "tech.cvsskop": "**CVSS scores per vulnerability:**",
+    "tech.cvsslet": "*Note: for {id} only CVSS {versie} is available: score **{score} ({ernst})***",
+    "tech.aanvullend": "**Additional information:**",
+    "tech.geenref": "- (no references found)",
+    "distr.kop": "**Distributor trackers (check the package status per distribution):**",
+    "brief.afsluiting": "This advisory will be updated when new information becomes available.",
+    "brief.geadresseerden": "This mail was sent to: {wie}",
+    "cvss.niet": "*Not available*",
+    "impact.geen": "A successful attack may lead to a takeover of the affected {product} service. This may mean:\n\n- access to, manipulation of or loss of data;\n- disruption of the service;\n- further access to underlying systems, depending on the position and privileges of the affected system.",
+    "impact.rce": "A successful attack may lead to remote execution of arbitrary code on a vulnerable system, without an authorization step or user interaction (unauthenticated remote code execution). This may mean:\n\n- takeover of the affected service;\n- access to, manipulation of or loss of data;\n- disruption of the service;\n- further access to underlying systems, depending on the position and privileges of the affected system.",
+    "impact.lokaal": "A successful attack may lead to code execution or privilege escalation {bron} ({rechten}, {interactie}). This may mean:\n\n- takeover of the service or expanded privileges on the system itself;\n- access to, manipulation of or loss of data;\n- disruption of the service.",
+    "impact.netwerk": "from the network", "impact.lokaalsysteem": "locally on the system",
+    "impact.rechten.n": "without privileges", "impact.rechten.l": "with low privileges", "impact.rechten.h": "with high privileges",
+    "impact.interactie.n": "without user interaction", "impact.interactie.a": "with user interaction",
+    "kev.actief": "Active exploitation is reported in the CISA KEV catalog ({bron}, {sinds}{termijn}).",
+    "kev.poc": "An exploit (proof of concept) is available, but no confirmed active exploitation yet (SSVC).",
+    "kev.geen": "No active exploitation reported ({bron}).",
+    "datum.sinds": "since", "datum.gemeld": "reported", "datum.onlangs": "recently",
+    "datum.actiefrist": ", deadline {datum}",
+    "epss.regel": "EPSS estimate: {score}{pct} \u2014 chance of exploitation in the next 30 days (FIRST EPSS{model}).",
+    "epss.pct": " ({pct} percentile)", "epss.model": ", model {datum}",
+    "prod.standaard": "the product in question", "partij.standaard": "the vendor",
+    "meldpunt.standaard": "the CERT",
+    "en.list": " and ", "lijst.ea": "et al.",
+  },
+};
+
 const STORAGE_KEY = "advisory-writer:velden-v1";
 const MEMORIZED_FIELDS = [
   "cve-input", "advisory-title", "advisory-ref", "pub-date", "prioriteit-select", "taal-select",
-  "ui-taal",
+  "ui-taal", "brief-taal",
   "aanhef", "meldpunt", "opening", "aankondiger", "aankondiging-datum", "bijnaam",
   "impact", "handelingsperspectieven", "stroomschema", "geadresseerden", "advisory-versie", "nvd-apikey",
   "no-cache", "pdf-print",
@@ -587,6 +730,14 @@ const DEFAULT_DISCLAIMER =
   "*Deze advisory is opgesteld op basis van openbare informatie (NVD en het CVE Program). " +
   "Aan de inhoud kunnen geen rechten worden ontleend. Controleer voor de op jouw omgeving " +
   "toegesnedene pakketversies de informatie van de betreffende leverancier of distributeur.*";
+
+// Engelse variant van de ingebouwde standaard: de briefkiesknop bepaalt
+// welke van de twee meegaat (zie buildMarkdown). Een extern disclaimer.md
+// is één bestand in één taal; de taalkeuze vertaalt het niet.
+const DEFAULT_DISCLAIMER_EN =
+  "*This advisory was compiled from public information (NVD and the CVE Program). " +
+  "No rights can be derived from its contents. For the package versions specific to " +
+  "your environment, consult the information of the relevant vendor or distributor.*";
 
 let disclaimerText = null; // null = ingebouwde standaard
 
@@ -727,12 +878,12 @@ function kevStatusText(cve) {
   const info = kevInfo(cve);
   if (!info) return null;
   if (info.actief) {
-    const sinds = info.sinds ? `sinds ${nlDate(info.sinds) || info.sinds}` : "gemeld";
-    const termijn = info.actiefrist ? `, actiefrist ${nlDate(info.actiefrist) || info.actiefrist}` : "";
-    return `Er is actief misbruik gemeld in de CISA KEV-catalogus (${info.bron}, ${sinds}${termijn}).`;
+    const sinds = info.sinds ? `${B("datum.sinds")} ${briefDatum(info.sinds) || info.sinds}` : B("datum.gemeld");
+    const termijn = info.actiefrist ? B("datum.actiefrist", { datum: briefDatum(info.actiefrist) || info.actiefrist }) : "";
+    return B("kev.actief", { bron: info.bron, sinds, termijn });
   }
-  if (info.poc) return "Er is een exploit (proof of concept) beschikbaar, maar nog geen bevestigd actief misbruik (SSVC).";
-  return `Er is geen actief misbruik gemeld (${info.bron}).`;
+  if (info.poc) return B("kev.poc");
+  return B("kev.geen", { bron: info.bron });
 }
 
 // ---------- EPSS (exploitkans, FIRST) --------------------------------------
@@ -845,15 +996,18 @@ function epssRegelTekst(cve) {
   if (cve._fetchFailed) return null; // geen gegevens: geen kansclaim doen
   const e = epssInfo(cve);
   if (!e) return null;
-  const dec = (x) => String(x).replace(".", ",");
+  // Decimale komma in de Nederlandse brief, punt in de Engelse (rekenregel-
+  // conventie zoals de EPSS-respons die zelf ook schrijft).
+  const dec = (x) => (briefTaal() === "en" ? String(x) : String(x).replace(".", ","));
   const pct = e.percentile != null
-    ? ` (${dec(Math.round(e.percentile * 1000) / 10)}e percentiel)`
+    ? B("epss.pct", { pct: dec(Math.round(e.percentile * 1000) / 10) })
     : "";
-  // De modeldatum uit de respons erbij (in het Nederlands via nlDate): de
-  // EPSS-cache is maximaal 24 uur oud, dus dit is nagenoeg altijd de meest
-  // recente run van het model; een respons zonder datum laat het stukje weg.
-  const model = e.date ? `, model ${nlDate(e.date) || e.date}` : "";
-  return `EPSS-inschatting: ${dec(e.score)}${pct} \u2014 kans op misbruik in de komende 30 dagen (FIRST EPSS${model}).`;
+  // De modeldatum uit de respons erbij (in de taal van de brief via
+  // briefDatum): de EPSS-cache is maximaal 24 uur oud, dus dit is
+  // nagenoeg altijd de meest recente run van het model; een respons
+  // zonder datum laat het stukje weg.
+  const model = e.date ? B("epss.model", { datum: briefDatum(e.date) || e.date }) : "";
+  return B("epss.regel", { score: dec(e.score), pct, model });
 }
 
 // ---------- Helpers ----------
@@ -953,6 +1107,21 @@ function nlDate(dateStr) {
   return null;
 }
 
+const EN_MONTHS = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+
+// Datumnotatie voor de brief: dezelfde omzetting als nlDate, maar in de
+// taal van de brief ("5 november 2026" of "5 November 2026"). Kaarten en
+// statusbalk houden nlDate: zij volgen de bedieningstaal, niet de brief.
+function briefDatum(dateStr) {
+  if (briefTaal() !== "en") return nlDate(dateStr);
+  const m = (dateStr || "").match(/(\d{1,2})-(\d{1,2})-(\d{4})/);
+  if (m) return `${+m[1]} ${EN_MONTHS[+m[2] - 1]} ${m[3]}`;
+  const d = new Date(dateStr);
+  if (!isNaN(d)) return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+  return null;
+}
+
 const SEVERITY_MAP = {
   LOW: { prioriteit: "Laag", badge: "low" },
   MEDIUM: { prioriteit: "Middel", badge: "medium" },
@@ -971,6 +1140,16 @@ const ERNT_EN = { Laag: "Low", Middel: "Medium", Hoog: "High", Kritiek: "Critica
 function ernstLabel(sev) {
   const p = mapSeverity(sev).prioriteit;
   return uiTaal() === "en" ? (ERNT_EN[p] || p) : p;
+}
+
+// Ernstlabel in de brief (CVSS-tabel en -toelichting): dezelfde tabel als
+// ernstLabel, maar de briefkiesknop bepaalt de taal in plaats van de
+// bediening. Een handmatig gekozen prioriteit uit het veld ("Kritiek")
+// gaat er dezelfde tabel doorheen, zodat een Engelstalige brief nooit
+// een Nederlandse ernst in de CVSS-cel krijgt.
+function briefErnst(sev) {
+  const p = mapSeverity(sev).prioriteit;
+  return briefTaal() === "en" ? (ERNT_EN[p] || p) : p;
 }
 
 // De enige HTML-escape van de app (fix 6): ook mdToHtml gebruikt deze
@@ -1090,8 +1269,8 @@ function cvssByFamily(cve) {
 // Celtekst voor de CVSS-tabel in de advisory (markdown, inclusief <br> voor de
 // vectorstring; de preview-renderer en de printstijl kennen die opmaak).
 function cvssCell(m) {
-  if (!m || m.score == null) return "*Niet beschikbaar*";
-  let s = `**${m.score} (${mapSeverity(m.severity).prioriteit})**`;
+  if (!m || m.score == null) return B("cvss.niet");
+  let s = `**${m.score} (${briefErnst(m.severity)})**`;
   if (m.type) s += ` \u2014 ${m.type}`;
   if (m.vector) s += `<br>Vector: \`${m.vector}\``;
   return s;
@@ -1178,11 +1357,12 @@ function firstVendor(cve) {
 // Meerdere producten netjes benoemen in één looptekst: "OpenSSH",
 // "nginx en OpenSSL", "a, b en c"; bij vier of meer de eerste drie met "e.a.".
 function benoemProducten(namen) {
+  const en = B("en.list");
   if (!namen.length) return null;
   if (namen.length === 1) return namen[0];
-  if (namen.length === 2) return `${namen[0]} en ${namen[1]}`;
-  if (namen.length === 3) return `${namen[0]}, ${namen[1]} en ${namen[2]}`;
-  return `${namen.slice(0, 3).join(", ")} e.a.`;
+  if (namen.length === 2) return `${namen[0]}${en}${namen[1]}`;
+  if (namen.length === 3) return `${namen[0]}, ${namen[1]}${en}${namen[2]}`;
+  return `${namen.slice(0, 3).join(", ")} ${B("lijst.ea")}`;
 }
 
 // Standaard-impacttekst, afgeleid uit de vector van de zwaarste CVE: een
@@ -1198,16 +1378,12 @@ function impactFromCvss(cves, productNaam) {
   const pr = waarde("PR");
   const ui = waarde("UI");
   const remote = waarde("AV") === "N";
-  const rechten = !pr || pr === "N" ? "zonder rechten" : pr === "L" ? "met lage rechten" : "met hoge rechten";
-  const interactie = !ui || ui === "N" ? "zonder gebruikersinteractie" : "met gebruikersinteractie";
-  if (!vector) {
-    return `Een succesvolle aanval kan leiden tot overname van de getroffen ${productNaam}-dienst. Dit betekent mogelijk:\n\n- toegang tot, manipulatie of verlies van gegevens;\n- verstoring van de dienstverlening;\n- verdere toegang tot achterliggende systemen, afhankelijk van de positie en rechten van het getroffen systeem.`;
-  }
-  if (remote && pr === "N" && ui === "N") {
-    return "Een succesvolle aanval kan leiden tot het op afstand uitvoeren van willekeurige code op een kwetsbaar systeem, zonder autorisatiestap of gebruikersinteractie (unauthenticated remote code execution). Dit betekent mogelijk:\n\n- overname van de getroffen dienst;\n- toegang tot, manipulatie of verlies van gegevens;\n- verstoring van de dienstverlening;\n- verdere toegang tot achterliggende systemen, afhankelijk van de positie en rechten van het getroffen systeem.";
-  }
-  const bron = remote ? "vanaf het netwerk" : "lokaal op het systeem";
-  return `Een succesvolle aanval kan ${bron} leiden tot het uitvoeren van code of het uitbreiden van bevoegdheden (${rechten}, ${interactie}). Dit betekent mogelijk:\n\n- overname van de dienst of uitbreiding van rechten op het systeem zelf;\n- toegang tot, manipulatie of verlies van gegevens;\n- verstoring van de dienstverlening.`;
+  const rechten = !pr || pr === "N" ? B("impact.rechten.n") : pr === "L" ? B("impact.rechten.l") : B("impact.rechten.h");
+  const interactie = !ui || ui === "N" ? B("impact.interactie.n") : B("impact.interactie.a");
+  if (!vector) return B("impact.geen", { product: productNaam });
+  if (remote && pr === "N" && ui === "N") return B("impact.rce");
+  const bron = remote ? B("impact.netwerk") : B("impact.lokaalsysteem");
+  return B("impact.lokaal", { bron, rechten, interactie });
 }
 
 // Vaste versie waarbeneden het product getroffen is (patchversie), bijv. "10.6p2".
@@ -1229,21 +1405,19 @@ function fixedVersion(cve) {
 function patchLine(cve, fallbackProduct) {
   const fix = fixedVersion(cve);
   if (!fix) return null;
-  const prod = firstProductName(cve) || fallbackProduct || "het product";
-  return `${cve.id}: patch beschikbaar (${prod} ${fix}) \u2014 zie referenties.`;
+  const prod = firstProductName(cve) || fallbackProduct || B("patch.standaardproduct");
+  return B("patch.regel", { id: cve.id, prod, fix });
 }
 
 // ---------- Taal van de CVE-beschrijvingen (optie 2: meertaligheid) -----
 // Een CVE-respons bevat per beschrijving een taaltag; de NVD levert waar
 // beschikbaar meerdere talen mee (naast het Engelse CNA-exemplaar soms een
 // NVD-vertaling), en de CNA-backstop levert wat de CNA zelf aanlevert - bij
-// Nederlandstalige CNAs soms gewoon Nederlands. De advisory-tekst is dat
-// niet: die is en blijft Nederlands. Deze voorkeur gaat daarom alleen over
-// de opgehaalde beschrijving, op de kaart en in Technische Details. Een
-// handmatig bewerkte beschrijving gaat altijd boven élke taalkeuze.
-// De UI zelf (koppen, labels, knoppen) blijft Nederlands: een volledige
-// Engelstalige interface is een groter karwei en is hier bewust buiten
-// beschouwing gelaten (zie README, optie "meertaligheid").
+// Nederlandstalige CNAs soms gewoon Nederlands. Deze voorkeur gaat daarom
+// alleen over de opgehaalde beschrijving, op de kaart en in Technische
+// Details; de brief heeft haar eigen keuze (#brief-taal, punt 9) en de
+// bediening de zijne (#ui-taal, optie 2). Een handmatig bewerkte
+// beschrijving gaat altijd boven élke taalkeuze.
 function taalVoorkeur() {
   const v = (typeof taalSelect !== "undefined" && taalSelect && taalSelect.value) || "auto";
   if (v === "nl" || v === "en") return v;
@@ -1412,12 +1586,26 @@ const DISTRIBUTEUR_TRACKERS = [
 // vermelding — zo'n referentie bestaat immers alleen als de distributeur
 // het nummer volgt. Patronen live waargenomen in NVD-referenties
 // (26-11-2026): Rocky Linux via sig-security.rocky.page en Arch Linux via
-// security.archlinux.org. Een URL met een ander CVE-nummer dan het eigen
-// (referenties kunnen over gerelateerde nummers gaan) telt niet mee; een
-// nieuwe distributeur is één regel in onderstaande lijst.
+// security.archlinux.org. Groeironde 28-11-2026 erbij: **Amazon (ALAS-
+// console)**, explore.alas.aws.amazon.com/<CVE>.html — de moderne ALAS-
+// pagina, live waargenomen als NVD-referentie bij CVE-2024-6387 (naast de
+// oude alas-vorm uit de vaste set), en **Oracle Linux** via
+// linux.oracle.com/cve/<CVE>.html (pagina live geverifieerd 28-11-2026 aan
+// CVE-2024-6387: per-release ELSA-errata-tabel; als NVD-referentie duikt de
+// URL op bij CVE's met Oracle-aanvulling). Omdat alleen écht gerefereerde
+// URLs worden getoond, is een patroon dat nooit in de referenties verschijnt
+// kosteloos meedoen: een hit is per definitie een link die NVD zelf plaatste.
+// Een URL met een ander CVE-nummer dan het eigen (referenties kunnen over
+// gerelateerde nummers gaan) telt niet mee; een nieuwe distributeur is één
+// regel in onderstaande lijst. AlmaLinux blijft buiten beeld (alleen
+// mailinglijst- en GitHub-referenties, geen per-CVE-pagina) en openSUSE
+// heeft geen eigen per-CVE-URL: de Leap-/Tumbleweed-status staat op de
+// SUSE-pagina uit de vaste set.
 const EXTRA_TRACKERS = [
   ["Rocky Linux", /^https?:\/\/sig-security\.rocky\.page\/issues\/(CVE-\d{4}-\d{4,})\/?$/i],
   ["Arch Linux", /^https?:\/\/security\.archlinux\.org\/(CVE-\d{4}-\d{4,})$/i],
+  ["Amazon (ALAS-console)", /^https?:\/\/explore\.alas\.aws\.amazon\.com\/(CVE-\d{4}-\d{4,})\.html$/i],
+  ["Oracle Linux", /^https?:\/\/linux\.oracle\.com\/cve\/(CVE-\d{4}-\d{4,})\.html$/i],
 ];
 
 function isExtraTrackerUrl(url) {
@@ -1770,11 +1958,12 @@ function buildMarkdown() {
   // eerste product) blijft als fallback voor de patchregel en de *-dienst-
   // formulering in de impacttekst.
   const productNamen = [...new Set(advisories.map(firstProductName).filter(Boolean))];
-  const productLijst = benoemProducten(productNamen) || producten[0] || "het betreffende product";
-  const productNaam = productNamen[0] || producten[0] || "het betreffende product";
+  const productStandaard = B("prod.standaard");
+  const productLijst = benoemProducten(productNamen) || producten[0] || productStandaard;
+  const productNaam = productNamen[0] || producten[0] || productStandaard;
   const aantal = advisories.length;
   const enkel = aantal === 1;
-  const kwets = enkel ? "kwetsbaarheid" : "kwetsbaarheden";
+  const kwets = B(enkel ? "kwets.enkel" : "kwets.meer");
 
   const sev = { severity: maxSeverity(advisories) }; // zwaarste over alle CVE's
   const prioriteit = prioriteitSelect.value !== "auto"
@@ -1784,7 +1973,7 @@ function buildMarkdown() {
 
   // Titel: "Kritieke kwetsbaarheden in nginx" / "Belangrijke kwetsbaarheid in OpenSSH"
   const titel = titleInput.value.trim() ||
-    `${kritiek ? "Kritieke" : "Belangrijke"} ${kwets} in ${productLijst}`;
+    B(kritiek ? "titel.kritiek" : "titel.belangrijk", { kwets, product: productLijst });
 
   const pubDate = dateInput.value.trim() || nowNl();
   const ref = refInput.value.trim();
@@ -1792,17 +1981,26 @@ function buildMarkdown() {
   const aanhef = aanhefInput.value.trim();
   const opening = openingInput.value.trim();
   const bijnaam = bijnaamInput.value.trim();
-  const partij = aankondigerInput.value.trim() || firstVendor(first) || "de leverancier";
-  const aankondigingDatum = aankondigingDatumInput.value.trim() || nlDate(pubDate) || "onlangs";
-  const meldpunt = meldpuntInput.value.trim() || "het CERT";
+  const partij = aankondigerInput.value.trim() || firstVendor(first) || B("partij.standaard");
+  const aankondigingDatum = aankondigingDatumInput.value.trim() || briefDatum(pubDate) || B("datum.onlangs");
+  const meldpunt = meldpuntInput.value.trim() || B("meldpunt.standaard");
   const geadresseerden = geadresseerdenInput.value.trim();
   const stroomRegel = stroomRegelTekst(); // optioneel beeld onder de adviezen
 
   // --- Aankondigingsparagraaf ---
   const hebben = /\sen\s|,\s/.test(partij) ? "hebben" : "heeft";
-  let aankondiging = `Op ${aankondigingDatum} ${hebben} ${partij} een aankondiging gedaan dat er ` +
-    `${enkel ? "een " : ""}${kritiek ? "kritieke" : "belangrijke"} ${kwets} ${enkel ? "zit" : "zitten"} in ${productLijst}.`;
-  if (bijnaam) aankondiging += ` Deze ${kwets} ${enkel ? "wordt" : "worden"} \u201c${bijnaam}\u201d genoemd.`;
+  // (tekst volgt de brief taal; de grammaticale stukjes hebben/zit/
+  // ledigNl bestaan alleen in de Nederlandse woordeboektak, de Engelse
+  // tekst gebruikt de stukken die hij nodig heeft: ledigEn is "a " bij
+  // één kwetsbaarheid en "" bij meer)
+  let aankondiging = B("lett.ankondiging", {
+    datum: aankondigingDatum, hebben, partij,
+    ledigNl: enkel ? "een " : "", ledigEn: enkel ? "a " : "",
+    ernstigNl: kritiek ? "kritieke" : "belangrijke",
+    ernstigEn: kritiek ? "critical" : "major",
+    kwets, zit: enkel ? "zit" : "zitten", product: productLijst,
+  });
+  if (bijnaam) aankondiging += B("lett.bijnaam", { kwets, wordt: enkel ? "wordt" : "worden", bijnaam });
 
   // --- Impact ---
   // Standaard-impact wordt uit de zwaarste CVSS-vector afgeleid (AV/PR/UI);
@@ -1819,11 +2017,11 @@ function buildMarkdown() {
     .filter(Boolean);
   const mislukt = advisories.filter((c) => !c._fetchFailed && !fixedVersion(c)).map((c) => c.id);
   if (mislukt.length) {
-    patchItems.push(`${mislukt.join(", ")}: controleer bij de leverancier/distributeur welke patchversie geldt \u2014 zie referenties.`);
+    patchItems.push(B("adv.mislukt", { id: mislukt.join(", ") }));
   }
   const geblokt = advisories.filter((c) => c._fetchFailed).map((c) => c.id);
   if (geblokt.length) {
-    patchItems.push(`${geblokt.join(", ")}: gegevens konden niet worden opgehaald \u2014 controleer het CVE-nummer en de beschikbaarheid van NVD/CVE Program.`);
+    patchItems.push(B("adv.geblokt", { id: geblokt.join(", ") }));
   }
 
   const eigen = handelInput.value
@@ -1833,9 +2031,9 @@ function buildMarkdown() {
   const adviezen = [
     ...patchItems,
     ...eigen,
-    `Controleer of ${productLijst} in uw omgeving aanwezig is, ook op onverwachte plekken (Docker-images, minimale Linux-installaties, embedded systemen).`,
-    `Indien u niet direct kunt (laten) patchen, beperk dan de bereikbaarheid van de betreffende dienst en patch zodra het kan.`,
-    `Opent u alstublieft geen eigen interne communicatiekanalen buiten uw afdeling, maar centraliseer uw vragen richting ${meldpunt}.`,
+    B("adv.aanwezig", { product: productLijst }),
+    B("adv.nietpatchen"),
+    B("adv.centraliseren", { meldpunt }),
   ].map((b) => `- ${b}`).join("\n");
 
   // --- Technische Details (per CVE: beschrijving, CWE, geraakte producten) ---
@@ -1844,11 +2042,11 @@ function buildMarkdown() {
       const cwes = extractCwes(c);
       const lines = [];
       if (c._fetchFailed) {
-        return `- **${c.id}:** de gegevens konden niet worden opgehaald (NVD en CVE Program API niet bereikbaar of onbekend nummer) \u2014 controleer het nummer en genereer opnieuw.`;
+        return `- **${c.id}:** ${B("tech.mislukt")}`;
       }
-      if (cwes.length) lines.push(`Type: ${cwes.join(", ")}.`);
+      if (cwes.length) lines.push(`${B("tech.type")} ${cwes.join(", ")}.`);
       const prod = extractProducts(c);
-      if (prod.length) lines.push(`Geraakt: ${prod.join("; ")}.`);
+      if (prod.length) lines.push(`${B("tech.geraakt")} ${prod.join("; ")}.`);
       const kev = kevStatusText(c);
       if (kev) lines.push(kev);
       const epss = epssRegelTekst(c);
@@ -1878,7 +2076,7 @@ function buildMarkdown() {
       if (v4 || v31) return null;
       const older = v30 || v20;
       if (!older) return null;
-      let s = `*Let op: voor ${c.id} is alleen CVSS ${older.version} beschikbaar: score **${older.score} (${mapSeverity(older.severity).prioriteit})**`;
+      let s = B("tech.cvsslet", { id: c.id, versie: older.version, score: older.score, ernst: briefErnst(older.severity) });
       if (older.vector) s += `, vector \`${older.vector}\``;
       return s + ".*";
     })
@@ -1891,7 +2089,7 @@ function buildMarkdown() {
   // autolink): de voorbeeldadvisories gebruiken kale URL's, die in e-mail en
   // de meeste editors direct klikbaar zijn.
   const refGroups = groepeerReferenties(advisories);
-  let refsBlock = "- (geen referenties gevonden)";
+  let refsBlock = B("tech.geenref");
   if (refGroups.length === 1) {
     refsBlock = refGroups[0].refs.map((r) => `- ${r.url}`).join("\n");
   } else if (refGroups.length > 1) {
@@ -1904,40 +2102,43 @@ function buildMarkdown() {
   // één regel per CVE. Bij uitsluitend mislukte CVE's vervalt het blok.
   const distrRegels = distributeurRegels(advisories);
   const distrBlock = distrRegels.length
-    ? `\n**Distributeurtrackers (controleer de pakketstatus per distributie):**\n\n${distrRegels.join("\n")}\n`
+    ? `\n${B("distr.kop")}\n\n${distrRegels.join("\n")}\n`
     : "";
 
-  const disclaimerBlock = (disclaimerText || DEFAULT_DISCLAIMER).trim();
+  // De ingebouwde standaarddisclaimer volgt de brief taal (twee
+  // varianten); een eigen disclaimer.md is één bestand in één taal en
+  // wordt niet vertaald.
+  const disclaimerBlock = (disclaimerText || (briefTaal() === "en" ? DEFAULT_DISCLAIMER_EN : DEFAULT_DISCLAIMER)).trim();
 
-  return `Versie: ${versie}${ref ? ` \u2014 ${ref}` : ""}
+  return `${B("kop.versie")} ${versie}${ref ? ` \u2014 ${ref}` : ""}
 
 ${aanhef ? aanhef + "\n\n" : ""}${opening ? opening + "\n\n" : ""}# ${titel}
 
 ${aankondiging}
 
-## Impact
+${B("kop.impact")}
 
 ${impactBlock}
 
-## Handelingsperspectieven & Adviezen
+${B("kop.adviezen")}
 
 ${adviezen}
 ${stroomRegel ? `\n${stroomRegel}\n` : ""}
-## Technische Details
+${B("kop.tech")}
 
 ${tech}
 
-**CVSS-scores per kwetsbaarheid:**
+${B("tech.cvsskop")}
 
 ${cvssBlock}
 
-**Aanvullende informatie:**
+${B("tech.aanvullend")}
 
 ${refsBlock}
 ${distrBlock}
-Deze berichtgeving zal worden bijgewerkt indien nieuwe informatie beschikbaar komt.
-${geadresseerden ? `\nDeze mail is gestuurd aan: ${geadresseerden}\n` : ""}
-## Disclaimer
+${B("brief.afsluiting")}
+${geadresseerden ? `\n${B("brief.geadresseerden", { wie: geadresseerden })}\n` : ""}
+${B("kop.disclaimer")}
 
 ${disclaimerBlock}
 `;
@@ -2925,7 +3126,7 @@ function exportPdf() {
 // daar niet in Firefox, en de papiere uitkomst week per browser iets af. Met
 // de pagedjs-polyfill (CSS Paged Media in JS) paginéért de pagina ZELF het
 // document: vaste A4-pagina-elementen met de margeboxen uit PRINT_CSS erin,
-// broakbescherming op echte regelgeometrie (de 14-mm-benadering van de
+// breukbescherming op echte regelgeometrie (de 14-mm-benadering van de
 // raster-snijder is dan verleden) en een identieke uitkomst in elke browser.
 // De polyfill loadt in het print-iframe, niet op de app-pagina: hij
 // herpagineert het document waarin hij laadt, en dat moet het afdrukdocument
@@ -3116,6 +3317,7 @@ async function exportPdfMetOpmaak() {
     const schaal = 2;
     let canvas;
     let kopPxs = [];
+    let blokOnderKanten = [];
     try {
       // Eerst wachten op de beelden, dan pas tekenen en meten (fix 1,
       // raster-route): een lui stroomschemabeeld in de off-screen kopie
@@ -3128,6 +3330,19 @@ async function exportPdfMetOpmaak() {
       await wachtOpPlaatjes(binnen);
       canvas = await window.html2canvas(bron, { scale: schaal, useCORS: true, backgroundColor: "#ffffff" });
       kopPxs = [...binnen.querySelectorAll("h1, h2, h3, h4")].map((el) => el.offsetTop * schaal);
+      // Onderkanten van de blokken (alinea's, lijstitems, tabellen, ...) in
+      // canvas-pixels, oplopend gesorteerd. De printtest van 28.11.2026
+      // wees op de zwakke plek van de vaste repenknip: die sneed dwars
+      // door een regel, waardoor een halve regel onder de ene en de andere
+      // halve boven de volgende pagina stond (een distributeurlijn was de
+      // aanleiding). De knip zoekt hieronder het laatste blok dat vóór de
+      // paginagrens eindigt; koppen staan bewust níet in deze lijst: de
+      // knip valt dan nooit ná een kop, dus een kop wordt nooit het eenzame
+      // laatste blok van een pagina. offsetHeight mag ontbreken (test-stubs):
+      // dan telt het blok als nul hoog.
+      blokOnderKanten = [...binnen.querySelectorAll("p, li, blockquote, pre, table, hr")]
+        .map((el) => (el.offsetTop + (el.offsetHeight || 0)) * schaal)
+        .sort((a, b) => a - b);
     } finally {
       bron.remove(); // ook bij een mislukte tekening netjes opruimen
     }
@@ -3146,7 +3361,9 @@ async function exportPdfMetOpmaak() {
     // inhoudsregel door naar de volgende pagina; de reep wordt korter.
     // Zonder deze bescherming kon een kop eenzaam onderaan een pagina
     // eindigen terwijl de tekst eronder al op de volgende pagina stond -
-    // de tekstexport en de printdialoog hadden deze bescherming al.
+    // de tekstexport en de printdialoog hadden deze bescherming al. Sinds
+    // de blokknip (printtest 28.11.2026) is dit de TERUGVAL voor pagina's
+    // zonder veilig blokknippunt; de blokknip doet het werk eerst.
     const KOP_HOUD = 14; // mm: kop plus ruwweg één inhoudsregel
     const kopHoudPx = KOP_HOUD / mmPerPx;
     let yPx = 0;
@@ -3156,11 +3373,36 @@ async function exportPdfMetOpmaak() {
       const isRest = canvas.height - yPx <= pxPerPagina; // laatste reep: geen grens meer te beschermen
       if (!isRest) {
         const einde = yPx + reepPx;
-        let snij = Infinity;
-        for (const h of kopPxs) {
-          if (h > yPx + 1 && h < einde && einde - h < kopHoudPx && h < snij) snij = h;
+        // Voorkeursknip (blokknip, printtest 28.11.2026): de onderkant van
+        // het laatste blok dat vóór de paginagrens eindigt. Het blok dat de
+        // grens zou snijden, gaat zo volledig naar de volgende pagina in
+        // plaats van halverwege een regel gesplitst te worden. De onder-
+        // grens op de halve pagina voorkomt een vrijwel lege pagina wanneer
+        // het voorliggende blok vlak boven de grens al eindigt en het
+        // volgende blok zelf hoger dan een pagina is; door het blok heen
+        // knippen is dan het minste kwaad.
+        let snij = -1;
+        for (const b of blokOnderKanten) {
+          if (b >= einde) break; // gesorteerd: hier voorbij helpt niet meer
+          if (b > snij) snij = b;
         }
-        if (snij < Infinity) reepPx = snij - yPx - 1; // kop wordt eerste regel van de volgende reep
+        if (snij > yPx + 1 && snij >= yPx + pxPerPagina * 0.5) {
+          // De knip valt op de blokonderkant zelf (snij), niet één pixel
+          // erboven: de reep loopt tot en met de laatste pixel van het blok.
+          // Eerder stond hier `snij - yPx - 1`, waardoor de onderste pixel
+          // van elk blok boven aan de volgende pagina terugkwam (onzichtbaar,
+          // maar een bewuste afwijking die niemand kon terugvinden). De
+          // kopsnede hieronder houdt de -1 wél: die moet de kop juist
+          // buiten de reep houden.
+          reepPx = snij - yPx;
+        } else {
+          // Terugval: de oude weeskopbescherming, anders de ruwe grens.
+          let kopSnij = Infinity;
+          for (const h of kopPxs) {
+            if (h > yPx + 1 && h < einde && einde - h < kopHoudPx && h < kopSnij) kopSnij = h;
+          }
+          if (kopSnij < Infinity) reepPx = kopSnij - yPx - 1; // kop wordt eerste regel van de volgende reep
+        }
       }
       const reep = document.createElement("canvas");
       reep.width = canvas.width;
@@ -3247,4 +3489,46 @@ if (urlCve) {
   generate(); // gedeelde link: direct ophalen
 } else {
   restoreState(); // laatste resultaat terugzetten (indien aanwezig)
+}
+
+// Testhaak (verbeterpunt 3): de UI-suite leest de interne API van de app
+// zelf, in plaats van dat de harness een lange lijst functienamen achter de
+// bron plakt. Alleen actief wanneer de harness de vlag zet vóór het laden;
+// in de browser staat de vlag er niet en gebeurt er niets. Het voordeel is
+// de plaats van een fout: wordt hier een functie hernoemd, dan faalt deze
+// lijst — de plek waar de naam hoort te staan — in plaats van een
+// ReferenceError ergens in de testinfrastructuur. De drie haken onderaan
+// (setKevMap, kevKoelUit, epssKoelUit, kevState, resetKevState,
+// setAdvisories, getAdvisories, setLastMarkdown) zijn testhaken: ze geven
+// de suite greep op modulevariabelen die anders onbereikbaar zijn.
+if (typeof globalThis !== "undefined" && globalThis.__ADVISORY_WRITER_TEST__) {
+  globalThis.__api = {
+    maxSeverity, cveStatus, kevInfo, kevStatusText, parseSsvc, impactFromCvss,
+    patchLine, extractProducts, extractCwes, discardedCveTokens, parseCveList,
+    cleanCveToken, nvdStapMs, fetchJson, fetchCveProgram, benoemProducten, nowNl,
+    buildMarkdown, groepeerReferenties, compactAdvisory, fetchCve, fetchNvdBatch,
+    NVD_BATCH_MAX, clearCveCache, netIndexen,
+    historyPush, historyRead, historyRestore, historyDelete, historyClearAll,
+    historyRename, geschiedenisOptieTekst, generate, mdToHtml,
+    epssUitRespons, laadEpss, clearEpssCache, epssInfo, epssRegelTekst,
+    distributeurRegels, extraTrackers, isExtraTrackerUrl, loadKev, taalVoorkeur,
+    kiesBeschrijving, UI_TEKSTEN,
+    pdfRegels, pdfRoute, pdfKoptekst, exportPdfJsPdf, captureFields,
+    stroomRegelTekst, stroomWaarschuwing, toonStroomStatus, html2canvasKlaar,
+    exportPdfMetOpmaak, exportPdfPrinten, setStatus,
+    uiTaal, T, vertaalUi, statusT, herhaalStatus, renderCveCards, ernstLabel,
+    briefTaal, B, BRIEF_TEKSTEN,
+    setKevMap: (m) => { kevMap = m; },
+    kevKoelUit: () => { kevFailedAt = 0; },
+    epssKoelUit: () => { epssFailedAt = 0; },
+    kevState: () => ({ map: kevMap ? kevMap.size : null, failed: kevFailed }),
+    resetKevState: () => {
+      kevMap = null;
+      kevFailed = false;
+      try { sessionStorage.removeItem(KEV_CACHE_KEY); } catch { /* opslag kan ontbreken */ }
+    },
+    setAdvisories: (a) => { advisories = a; },
+    getAdvisories: () => advisories,
+    setLastMarkdown: (s) => { lastMarkdown = s; },
+  };
 }
