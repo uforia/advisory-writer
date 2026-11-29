@@ -19,8 +19,13 @@
 # De acties staan op commit-SHA met de versie als commentaar erachter, niet
 # op een major-tag. Een tag kan door de eigenaar worden verplaatst; een SHA
 # niet. Zelfde afweging als de SRI-hashes op de CDN-scripts in index.html.
-# Bijwerken: `git ls-remote --tags https://github.com/actions/checkout v5`
-# geeft de SHA van de tag (via de API: /repos/actions/checkout/git/ref/tags/v5).
+# Bijwerken: `git ls-remote --tags https://github.com/actions/<repo> v<N>`
+# geeft de SHA van de tag (via de API: /repos/actions/<repo>/git/ref/tags/v<N>).
+#
+# Let op de major-versie: een actie die zelf op `using: node20` draait, geeft
+# op de runner de waarschuwing "Node.js 20 is deprecated" en wordt gedwongen
+# op Node 24 uitgevoerd. setup-node v4 deed dat; v5 is op node24 gebouwd.
+# Controleer bij een update het `runs:`-blok in de action.yml van de tag.
 
 name: tests
 
@@ -45,7 +50,7 @@ jobs:
         node-version: [22, 24]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node-version }}
       - run: npm run lint
