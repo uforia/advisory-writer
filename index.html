@@ -3,6 +3,30 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- Content-Security-Policy: het script mag alleen van de eigen pagina en van
+     de twee CDN's komen, en gegevens mogen alleen naar de vier API-bronnen.
+     SRI pint de CDN-bestanden (zie de script-tags onderaan); deze policy doet
+     de vraag daarvóór: welk script mag hier überhaupt draaien. Drie keuzes om
+     te weten bij het aanpassen:
+       - style-src staat 'unsafe-inline' toe. Dat is nodig: de app zet
+         style-attributen (breedtes, kleuren) en de printdialoog schrijft een
+         <style>-blok in het iframe-document. Zonder 'unsafe-inline' verliest
+         de printroute zijn opmaak - stil, dus.
+       - script-src noemt cdn.jsdelivr.net omdat de printdialoog de
+         paged.js-polyfill in een about:blank-iframe laadt, en zo'n iframe
+         erft deze policy. Het script wordt daarom door de parent aangemaakt
+         (geen inline <script>, dat zou hier geblokkeerd worden).
+       - img-src staat http: en https: toe: het stroomschema-veld is een
+         vrije URL (vaak een eigen intranet-plaatje), en stroomUrlToegestaan()
+         laat daar ook http toe. Een policy die dat verbiedt zou het veld
+         stilzwijgend leegmaken.
+       - De schemes file: staan erbij omdat de app ook zonder server werkt
+         (dubbelklikken op index.html). Op een file:-URL is de oorsprong
+         "null" en matcht 'self' niet; zonder file: zou de eigen app.js en
+         style.css geblokkeerd worden en bleef er een lege pagina over.
+     Wijzig je een bron, test dan alle vier de PDF-routes plus het
+     stroomschema; een geblokkeerde bron valt terug zonder foutmelding. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: http: https:; connect-src 'self' https://services.nvd.nist.gov https://cveawg.mitre.org https://www.cisa.gov https://api.first.org; font-src 'self' file:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Advisory Writer &mdash; Security Advisories</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230c4a6e'/%3E%3Ctext x='32' y='45' font-family='system-ui,sans-serif' font-size='38' font-weight='700' fill='%23e0f2fe' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -55,11 +79,10 @@
           <option value="en" data-i18n="opt.taal.en">Engels</option>
         </select>
       </div>
-      <!-- Volledige meertaligheid (optie 2 + punt 9): drie onafhankelijke
-           keuzes. Dit veld vertaalt de bediening (woordenboek UI_TEKSTEN +
-           data-i18n); het veld hierboven bepaalt alleen de taal van de
-           CVE-beschrijvingen; het veld eronder de taal van de brief
-           (woordenboek BRIEF_TEKSTEN met B()/briefTaal()). -->
+      <!-- Drie onafhankelijke taalkeuzes: dit veld vertaalt de bediening
+           (woordenboek UI_TEKSTEN + data-i18n); het veld hierboven bepaalt
+           alleen de taal van de CVE-beschrijvingen; het veld eronder de
+           taal van de brief (woordenboek BRIEF_TEKSTEN met B()/briefTaal()). -->
       <div>
         <label for="ui-taal" data-i18n-html="label.uitaal">Interfacetaal <span class="hint">(taal van de app; de brief volgt eigen keuze bij „Taal brief”)</span></label>
         <select id="ui-taal" data-i18n-title="uitaal.title" title="Taal van bediening, statusmeldingen en CVE-kaarten; de advisory en de CVE-beschrijvingen volgen eigen keuzes">
@@ -150,7 +173,7 @@
     </div>
     <p class="hint" data-i18n-html="hint.geheugen">Ingevulde velden worden automatisch onthouden in deze browser (LocalStorage) en bij een volgend bezoek hersteld; het laatste resultaat wordt na herladen teruggezet. Opgehaalde CVE-gegevens worden &eacute;&eacute;n uur per browsersessie gecachet (vink &bdquo;Vers ophalen&ldquo; aan om die te omzeilen). Met &bdquo;Velden wissen&ldquo; keer je terug naar de standaardwaarden.</p>
     <p id="status" class="status" role="status" aria-live="polite"></p>
-    <!-- Retry-knop na uitval (optie 7): verschijnt alleen na een generatiebeurt
+    <!-- Retry-knop na uitval: verschijnt alleen na een generatiebeurt
          met ten minste één zachte uitval (KEV, EPSS, stroomschema of een
          mislukt CVE-nummer), direct ná de statusmelding. Zie de comment bij
          toonRetryKnop in app.js. -->
@@ -180,7 +203,16 @@
         title="Geef de geselecteerde geschiedenisregel een eigen naam (bijv. &lsquo;Testomgeving maart&rsquo;). Enter of klik ernaast bewaart; leeg laten maakt de regel weer naamloos." data-i18n-title="hist-label.title">
       <button id="hist-del" class="secondary" disabled data-i18n="knop.histdel" data-i18n-title="knop.histdel.title" title="Verwijder het geselecteerde geschiedenisitem">Wis item</button>
       <button id="hist-clear" class="secondary" disabled data-i18n="knop.histclear" data-i18n-title="knop.histclear.title" title="Wis de volledige geschiedenislijst (het laatste resultaat voor staatsherstel blijft apart bewaard)">Wis alles</button>
+      <button id="diff-btn" class="secondary" disabled data-i18n="knop.diff" data-i18n-title="knop.diff.title" title="Toon de verschillen tussen de advisory op het scherm en de geselecteerde geschiedenisregel (of de nieuwste regel die afwijkt)">Vergelijk met vorige versie</button>
+      <button id="controle-btn" class="secondary" data-i18n="knop.controle" data-i18n-title="knop.controle.title" title="Loop de advisory na op versie, advisorynummer, CVE-dekking, KEV-claim, patchregel, EPSS-regel en het stroomschema voordat je hem verstuurt">Controleer</button>
+      <button id="ververs-btn" class="secondary" data-i18n="knop.ververs" data-i18n-title="knop.ververs.title" title="Haal de misbruikstatus (CISA KEV) en de exploitkans (EPSS) opnieuw op zonder de CVE-gegevens opnieuw bij NVD te halen">Ververs KEV/EPSS</button>
     </div>
+    <!-- Diff- en controlepaneel: verschijnen pas na een klik en staan boven
+         de preview, zodat de bevindingen leesbaar blijven terwijl je de
+         tekst eronder ziet. De inhoud wordt door renderDiff() en
+         renderControle() in app.js opgebouwd. -->
+    <div id="diff-panel" class="diff-panel hidden"></div>
+    <div id="controle-panel" class="controle-panel hidden"></div>
     <div id="advisory-preview" class="preview"></div>
     <textarea id="advisory-raw" class="raw hidden" rows="30" spellcheck="false"
       aria-label="Advisorytekst in Markdown, handmatig bewerkbaar" data-i18n-aria="raw.aria"
@@ -189,16 +221,13 @@
 </main>
 
 <footer>
-  <!-- De hele footer is één woordenboeksleutel (data-i18n-html): de links
-       blijven in beide talen hetzelfde, alleen de omringende tekst vertaalt
-       mee. Woordelijk behouden uit de vorige versie, inclusief de vermelding
-       van de distributeurset en de extra per-CVE-links. -->
-  <p data-i18n-html="footer">Databronnen: <a href="https://nvd.nist.gov/developers/vulnerabilities" target="_blank">NVD API 2.0</a> &middot;
-  <a href="https://cveproject.github.io/docs/api" target="_blank">CVE Program API</a> &middot;
-  <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank">CISA KEV</a> (actief misbruik) &middot;
-  <a href="https://api.first.org/data/v1/epss" target="_blank">FIRST EPSS</a> (exploitkans).
-  Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux, Arch Linux, de Amazon ALAS-console en Oracle Linux komen uit de NVD-referenties). PDF-export via
-  <a href="https://github.com/parallax/jsPDF" target="_blank">jsPDF</a> en, voor de download met HTML-opmaak, <a href="https://html2canvas.hertzen.com/" target="_blank">html2canvas</a> (CDN's; de printdialoog blijft de terugval).</p>
+  <!-- Eén bron van waarheid: de footer staat volledig in UI_TEKSTEN
+       (sleutel "footer", beide talen) en vertaalUi() zet hem hier neer.
+       De tekst stond eerder ook als statische HTML in dit bestand, maar
+       werd bij het laden toch overschreven; twee kopieën van dezelfde
+       zin lopen vroeg of laat uit elkaar. De links in het woordenboek
+       dragen rel="noopener" (zie de sleutel "footer" in app.js). -->
+  <p data-i18n-html="footer"></p>
 </footer>
 
 <!-- jsPDF (UMD-build) voor de PDF-download; bij een geblokkeerde of offline
@@ -219,15 +248,25 @@
 <script async crossorigin="anonymous"
   integrity="sha512-plOdviVmws4Y3JAvbnpfKb2hVxKM1lCwsi3vmElYRj+tiDLffZ4FVUj5a8vyKJ9pIgl8JCAHEJ4D1iUKBecswg=="
   src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/4.2.1/jspdf.umd.min.js"></script>
-<!-- html2canvas (CDN, async + SRI-gepind): benodigd voor de knop "PDF met
-     opmaak" (exportPdfMetOpmaak). Net als bij jsPDF geldt: asynchroon laden
-     blokkeert de start niet, en ontbreekt de bibliotheek (offline, CDN
-     geblokkeerd), dan valt die knop netjes terug op de printdialoog.
-     SRI-hash van de cdnjs-API voor exact dit bestand (1.4.1, de laatste
-     uitgave van het originele html2canvas-project). -->
+<!-- html2canvas-pro (jsDelivr, async + SRI-gepind): benodigd voor de knop
+     "PDF met opmaak" (exportPdfMetOpmaak). Net als bij jsPDF geldt:
+     asynchroon laden blokkeert de start niet, en ontbreekt de bibliotheek
+     (offline, CDN geblokkeerd), dan valt die knop netjes terug op de
+     printdialoog.
+     html2canvas-pro 2.6.6 is de onderhouden fork van html2canvas (het
+     originele project bracht sinds 22.01.2022 geen uitgave meer uit). De
+     browser-bundel exporteert dezelfde globale naam (window.html2canvas) en
+     de gebruikte opties (scale, useCORS, backgroundColor) zijn ongewijzigd,
+     dus app.js hoefde niet aangepast. De fork rendert bovendien moderne CSS
+     (oklch, color-mix, clip-path, mask) die 1.4.1 liet vallen, en heeft een
+     ingebouwde Validator tegen XSS/SSRF in beeld-URL's.
+     SRI-hash: sha256 uit de jsDelivr-pakkette-API voor exact dit bestand
+     (jsDelivr publiceert sha256, cdnjs sha512; beide zijn geldige SRI).
+     Let op: bij een versiewissel moet deze hash mee — een oude hash laat het
+     script stil verwerpen en dan valt de knop terug op de printdialoog. -->
 <script async crossorigin="anonymous"
-  integrity="sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA=="
-  src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  integrity="sha256-9ruA6FWih6GNQ+111njwQHnaL4vebqGe1Cg8P3qsZHg="
+  src="https://cdn.jsdelivr.net/npm/html2canvas-pro@2.6.6/dist/html2canvas-pro.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

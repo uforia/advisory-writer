@@ -1,7 +1,8 @@
-# Continue integratie voor advisory-writer (punt 4 van de inventarisatie van
-# 28-11-2026). De enige check is de testsuite zelf: `npm test` draait de vijf
-# testbestanden expliciet (zie package.json), exact dezelfde commando's als
-# lokaal.
+# Continue integratie voor advisory-writer. De checks zijn de testsuite zelf
+# (`npm test` draait de vijf testbestanden expliciet, zie package.json) en de
+# lintstap ervoor (`npm run lint` → tools/lint.js: syntaxcheck per bestand,
+# het __api-contract en ongebruikte top-level declaraties). Beide exact
+# dezelfde commando's als lokaal.
 #
 # Node-versie: een matrix over 22 en 24. 22 is de oudste ondersteunde LTS,
 # 24 de versie waarop lokaal wordt geverifieerd. Die tweede is geen luxe: op

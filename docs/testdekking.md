@@ -39,14 +39,14 @@ aria-labels, API-sleutelveld `type="password"`), de mini-renderer `mdToHtml`
 koppeling, escaping, codeblok, blockquote), de print-PDF-onderdelen
 (paginanummers en lopende kop via `@page`-margeboxen, koptekst-striping,
 iframe-opruiming via `afterprint` met vangnet-timeout), de favicon, de cosmetica
-uit de schone run (geschiedenisherstel zonder CVE-gegevens wist oude kaarten,
+(geschiedenisherstel zonder CVE-gegevens wist oude kaarten,
 `_cached` buiten de opslag-JSON terwijl `_descEdit` blijft, cache-toggle zonder
 inline style), de distributeurtrackers (URL-vormen van de zevendelige set,
 Fedora-hash-route, Amazon-.html-vorm, Alpine-vuln-vorm, skip van mislukte CVE's,
 plafond van drie regels, blok aan- en afwezigheid), de modeldatum in de
 EPSS-regel en de harde timeout per fetchpoging.
 
-## test-ui-export.js - PDF-export (secties 21-25b, 35, 46)
+## test-ui-export.js - PDF-export (secties 21-25c, 35, 46)
 
 De jsPDF-export: de markdown-regelconverter, de routeknop jsPDF/printdialoog
 inclusief vink en ontbrekende CDN, de CDN-scriptvolgorde, de async-lading en de
@@ -69,14 +69,20 @@ raster-PDF, de weeskopbescherming op de repengrens (kopposities via
 blokknip op de repengrens: een blok dat de grens snijdt schuift volledig naar de
 volgende pagina, een blokknippunt ver onder de grens levert geen halflege pagina
 op (ondergrens op de halve pagina), en de oude weeskopbescherming blijft als
-terugval.
+terugval. Sectie 25c zet de canvaslimiet vast: een foto boven de grens van
+16.000 px geeft de eigen melding `pdf.h2c-tehoog` en de printdialoog als
+terugval, en de schaal zakt mee met de gemeten hoogte van de verborgen kopie.
 
 ## test-ui-net.js - netwerk en meldingen (secties 26-27, 29-34, 36-39)
 
 Afbreekbare achtergrondverzoeken (signaaldoorifte in `fetchJson`, `AbortError`
 zonder retry en zonder uitvalmarkering in beide loaders, gebundelde
 achtergrondherbouw in `restoreState`, abort aan het begin van `generate`), de
-printdialoog-terugval, de harde timeout per fetchpoging, de URL-schemabeveiliging
+printdialoog-terugval, de harde timeout per fetchpoging (inclusief het
+annulerende pad: met `AbortSignal.timeout` gaat het timeoutsignaal mee naar
+`fetch`, een afgaand timeoutsignaal levert de timeoutfout zonder retry, en
+zonder `AbortSignal.any` wint het signaal van de aanroeper zodat een
+achtergrondrun afbreekbaar blijft), de URL-schemabeveiliging
 van het stroomschemaveld (`http(s)`, relatief en `data:image/...` toegestaan;
 `javascript:`, `blob:` en `ftp:` laten de regel vallen), het gebundelde
 NVD-ophalen (`fetchNvdBatch`, een `cveIds`-verzoek per chunk van 20, terugval per
@@ -88,20 +94,24 @@ hebben, referenties gekapt op zes met Vendor Advisory en Patch eerst,
 beschrijvingen tot eerste plus Engelse, analytische ruis vervallen, hercompactie
 als no-op, identieke `buildMarkdown`-output voor en na compactie), de
 nitjes-ronde (`escHtml` in `mdToHtml`, veldgeheugen met een in-memory kopie en
-write-through, `aria-busy` tijdens bursts met debounce van 400 ms,
+write-through, `aria-busy` pas bij de tweede melding binnen het venster met
+debounce van 400 ms, de foutstaat
+van de statusbalk als klasse `error` in plaats van een inline kleur,
 `loading="lazy"` en `referrerpolicy="no-referrer"` op de stroomschema-`<img>`), de
 parallelle KEV-/EPSS-fase, de zichtbare stroomschema-weigering, de deellink-basis
 op `file://` (origin `"null"` valt terug op het eigen adres) en de retry-knop na
 uitval (verschijnt bij uitval, respecteert cooldown en CVE-cache, klik heft de
 cooldown op, verdwijnt na een geslaagde beurt).
 
-## test-ui-taal.js - taal en uitbreiding (secties 40-45)
+## test-ui-taal.js - taal en uitbreiding (secties 40-50)
 
 De distributeurtrackers uitgebreid (Alpine/Rocky/Arch), paged.js in de
 printdialoog (polyfill pagineert eerst en print pas na `pdfPagedAf`; script
 zonder `Paged`-object print kaal door; beelden en script in elke volgorde met
 precies een start; een CDN die niets meldt wordt na de watchdog van 4 s bevrijd;
-jsDelivr-tag met sha256-SRI en `auto:false` in het printdocument), de
+jsDelivr-tag met sha256-SRI en `auto:false`, en sinds de CSP geen inline
+`<script>` of inline `onload=` meer: de parent maakt het scriptelement aan en
+hangt het met `addEventListener` aan het printdocument), de
 beschrijvingstaal (`kiesBeschrijving`: exact, dan streektaal, dan hoofdtalig, dan
 Engels, dan de eerste; `taalVoorkeur` volgt het veld en bij "auto" de
 browsertaal), de volledige interfacetaal (`#ui-taal`, `T()` met
@@ -116,6 +126,34 @@ volledig Engelstalige `buildMarkdown` naast de byte-voor-byte behouden
 NL-standaard, de KEV-regel die de brieftaal volgt, sleutelgelijkheid van beide
 briefwoordenboeken, de brieftaal in het geschiednissnapshot).
 
+Sectie 46 zet de datumomzetting vast: één functie `datumNaarTekst` met drie
+ingangen (`nlDate`, `briefDatum`, `kaartDatum`), de handmatige omzetting van
+`dd-mm-jjjj` en van de ISO-vorm uit NVD (ICU-onafhankelijk, en zonder de
+UTC-verschuiving van `new Date("2026-11-05")`), `null` bij onzin, en de kaart
+zelf: de kopbadge toont het vertaalde ernstlabel in plaats van de rauwe
+NVD-waarde, en de publicatiedatum volgt de interfacetaal. Sectie 47 borgt de
+Content-Security-Policy in `index.html`: de vier API-hosts en de twee CDN's, de
+`file:`-schemes (de app werkt ook zonder server), `object-src`/`base-uri` op
+`'none'` en geen `'unsafe-inline'`/`'unsafe-eval'` in `script-src`.
+
+Sectie 48 dekt de diff tegen een eerdere versie: de LCS op regelniveau lijnt een
+gewijzigde regel uit als weg+bij tussen de gelijke regels (in plaats van twee
+losse blokken), gelijke teksten geven uitsluitend gelijk-regels, een toegevoegde
+regel achteraan is één bij-regel, tekst zonder gemeenschappelijke regels geeft weg
+en bij, en boven de 600 regels blijft de terugval bruikbaar. `diffDoel` kiest de
+geselecteerde geschiedenisregel en anders de nieuwste regel die van de tekst op
+het scherm afwijkt.
+
+Sectie 49 dekt de controle vóór verzenden: een versie in de brief die afwijkt van
+het versieveld is een fout, een nummer in de brief zonder opgehaalde gegevens is
+een waarschuwing (en geen fout), actief misbruik dat de brief niet noemt is een
+fout die verdwijnt zodra de KEV-merker in de tekst staat, en de merkers staan in
+`BRIEF_TEKSTEN` van beide talen met de geruststellende merker die geen deelstring
+is van de actieve.
+
+Sectie 50 dekt het verversen van KEV/EPSS: zonder CVE-gegevens alleen een melding
+en geen crash, en de knop staat in de pagina en is in beide talen vertaald.
+
 ## test-cvss.js
 
 De CVSS-scorer: v3.1- en v4.0-parsing, vectoropbouw, severity-mapping en de
@@ -129,7 +167,13 @@ van `app.js` met `TIJD_SCHAAL` (0,1), zodat de 3-s-cap in 300 ms verloopt en de
 watchdog van 4 s in 400 ms. De tijdpaden zelf blijven volledig getest; met
 `TIJD_SCHAAL = 1` draait alles op echte tijd. Live gemeten: 28.11.2026 3,9 s
 totaal (UI-suite 3,8 s), na de splitsing op 29.11.2026 2,2 s bij 345 tests omdat
-de vier bestanden parallel draaien.
+de vier bestanden parallel draaien; na de ronde van 30.11.2026 (canvaslimiet,
+annulerende timeout, foutklasse) 352 tests. De ronde van 1.12.2026 (de acht
+kleinere punten plus de CSP) voegde twaalf cases toe in `test-ui-taal.js`
+(secties 46 en 47) en twee in `test-ui.js` (linkvalidatie in `mdToHtml`), en de
+ronde van 2.12.2026 (diff, controle, KEV/EPSS verversen) nog eens veertien in
+`test-ui-taal.js` (secties 48-50), waarmee de suite op 387 komt. Die laatste twee
+rondes zijn nog niet opnieuw op tijd gemeten.
 
 ## Extern geverifieerd
 

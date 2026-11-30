@@ -7,7 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "lint": "node --check app.js && node --check test/harness.js && node --check test/test-cvss.js && node --check test/test-ui.js && node --check test/test-ui-export.js && node --check test/test-ui-net.js && node --check test/test-ui-taal.js",
+    "lint": "node tools/lint.js",
     "test": "node --test test/test-cvss.js test/test-ui.js test/test-ui-export.js test/test-ui-net.js test/test-ui-taal.js",
     "test:tap": "node --test --test-reporter=tap test/test-cvss.js test/test-ui.js test/test-ui-export.js test/test-ui-net.js test/test-ui-taal.js"
   }

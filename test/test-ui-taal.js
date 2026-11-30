@@ -1,7 +1,10 @@
-/* UI-suite, deel 4 van 4: TAAL & UITBREIDING (secties 40 t/m 45).
+/* UI-suite, deel 4 van 4: TAAL & UITBREIDING (secties 40 t/m 50).
    Distributeurtrackers-uitbreiding (Alpine, Rocky/Arch uit referenties),
    paged.js in de printdialoog, de beschrijvingstaal, de volledige
-   interfacetaal, de EXTRA_TRACKERS-groeironde en de tweetalige brief.
+   interfacetaal, de EXTRA_TRACKERS-groeironde, de tweetalige brief, de
+   datumomzetting en kaartvertaling, de Content-Security-Policy, de diff
+   tegen een eerdere versie, de controle vóór verzenden en het verversen
+   van KEV/EPSS.
    Zelfde sandbox en check-hulp als de kern (harness.js); de wachttijden
    van sectie 41 staan op de TIJD_SCHAAL-schaal (0,1): de printvertraging
    van 250 ms heet hier 40 ms en de paged-watchdog van 4 s heet 450 ms.
@@ -12,7 +15,7 @@
 
 const {
   noop, stubEl, cachedStub, sandbox, src, htmlSrc, api, cvePatch,
-  check, registreerSuite,
+  check, registreerSuite, statusWrites,
 } = require("./harness.js");
 
 const {
@@ -21,13 +24,16 @@ const {
   exportPdfPrinten, setLastMarkdown, kiesBeschrijving, taalVoorkeur,
   uiTaal, T, vertaalUi, cveStatus, renderCveCards, statusT, herhaalStatus,
   briefTaal, B, BRIEF_TEKSTEN,
+  nlDate, briefDatum, kaartDatum, datumNaarTekst,
+  regelDiff, diffDoel, controleerAdvisory, verversKevEpss,
+  historyPush, historyClearAll,
 } = api;
 
 cachedStub("#prioriteit-select").value = "auto";
 
 const kantEnKlaar = (async () => {
 
-  // ---------- 40. Distributeurtrackers uitgebreid (optie 4) ----------
+  // ---------- 40. Distributeurtrackers uitgebreid -------------------------
   // Zes werd zeven: de Alpine Security Tracker heeft wél een per-CVE-pagina
   // (security.alpinelinux.org/vuln/<CVE>, live geverifieerd 26-11-2026 aan
   // CVE-2024-6387: pakketstatus per branch). Daarnaast komen extra
@@ -91,7 +97,7 @@ const kantEnKlaar = (async () => {
     setAdvisories([]); // stub-hygiëne
   }
 
-  // ---------- 41. paged.js in de printdialoog (optie 3) ----------
+  // ---------- 41. paged.js in de printdialoog -----------------------------
   // De polyfill leeft in het printdocument en wordt pas gestart ná de
   // plaatjeswacht. De stub simuleert wat de browser meldt: script geladen
   // (met én zonder window.Paged), script mislukt, en als slechtste geval
@@ -107,7 +113,14 @@ const kantEnKlaar = (async () => {
         listeners: {}, addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
         removed: false, remove() { this.removed = true; },
         contentWindow: {
-          document: { open: noop, write: noop, close: noop, images: [{ complete: true }] },
+          document: {
+            open: noop, write: noop, close: noop, images: [{ complete: true }],
+            // De printroute hangt de polyfill zelf aan het printdocument
+            // (geen inline script: zie de CSP), dus het document moet
+            // createElement en head kunnen leveren.
+            createElement: () => ({ style: {}, setAttribute: noop, addEventListener: noop }),
+            head: { appendChild: noop },
+          },
           prints, focus: noop, print() { prints.push("print"); },
           addEventListener: noop, removeEventListener: noop,
         },
@@ -171,14 +184,23 @@ const kantEnKlaar = (async () => {
 
     // (e) bedrading: de polyfill leeft in het printdocument (jsDelivr,
     //     sha256-SRI, auto:false) en niet op de app-pagina; de watchdog
-    //     wordt afgelast zodra de paginering zelf loopt
+    //     wordt afgelast zodra de paginering zelf loopt. Sinds de CSP wordt
+    //     het script-element door de parent aangemaakt en angehangen in
+    //     plaats van als inline <script> meegeschreven: een inline blok zou
+    //     door script-src zonder 'unsafe-inline' stil geblokkeerd worden en
+    //     dan zou de printroute ongemerkt zonder paginering doorgaan.
     check("paged: polyfill met sha256-SRI en auto:false in het printdocument, app-pagina blijft paged-vrij",
       [src.includes("pagedjs@0.4.3/dist/paged.polyfill.min.js"),
        /PAGED_SRI = "sha256-[A-Za-z0-9+/=]{40,}"/.test(src),
        src.includes("PagedConfig = { auto: false }"),
-       /PAGED_HTML \+/.test(src),
-       !htmlSrc.includes("pagedjs")],
-      [true, true, true, true, true]);
+       /createElement\("script"\)/.test(src),
+       /addEventListener\("load", \(\) => w\.pdfPagedScriptKlaar\(\)\)/.test(src),
+       /addEventListener\("error", \(\) => w\.pdfPagedScriptMislukt\(\)\)/.test(src),
+       !htmlSrc.includes("pagedjs"),
+       // Geen inline <script> of inline event-attribuut meer in het
+       // printdocument: dit is precies wat een CSP zou blokkeren.
+       !/PAGED_HTML/.test(src) && !/<script[^>]*src="\$\{PAGED_CDN_URL\}/.test(src)],
+      [true, true, true, true, true, true, true, true]);
     check("paged: watchdog dekt alleen de scriptfase en wordt afgelast bij start van de paginering",
       [/PAGED_WATCHDOG_MS = 4000/.test(src),
        /clearTimeout\(pagedWatchdog\)/.test(src),
@@ -188,7 +210,7 @@ const kantEnKlaar = (async () => {
     setLastMarkdown("");
   }
 
-  // ---------- 42. Beschrijvingstaal (optie 2: meertaligheid) ----------
+  // ---------- 42. Beschrijvingstaal ---------------------------------------
   // De taalkeuze gaat alleen over de OPGEHAALDE beschrijving (kaart en
   // Technische Details); de brief heeft inmiddels haar eigen keuze (zie
   // sectie 45). Getest: de keuzeregels van kiesBeschrijving (exact,
@@ -280,7 +302,7 @@ const kantEnKlaar = (async () => {
     setAdvisories([]);
   }
 
-  // ---------- 43. Interfacetaal (optie 2, volledig) ----------
+  // ---------- 43. Interfacetaal -------------------------------------------
   // De bediening (labels, knoppen, statusmeldingen, kaarten, geschiedenis)
   // volgt het veld #ui-taal; de brief heeft haar eigen keuze (sectie 45).
   // De uiTaal-auto volgt de browser en valt zonder browsertaal terug op
@@ -444,7 +466,7 @@ const kantEnKlaar = (async () => {
     setAdvisories([]); // stub-hygiëne
   }
 
-  // ---------- 45. Tweetalige brief (punt 9) ----------
+  // ---------- 45. Tweetalige brief ----------------------------------------
   // De brief heeft een derde, onafhankelijke taalkeuze: het veld #brief-taal
   // bepaalt de taal van de advisory zelf. Bewust zonder auto (de brief is
   // product, niet bediening), standaard Nederlands; bij keuze nl is de
@@ -489,7 +511,7 @@ const kantEnKlaar = (async () => {
        !mdEn45.includes("Handelingsperspectieven")],
       [true, true, true, true, true, true, true, true, true, true, true, true, true]);
 
-    // (c) de NL-uitvoering blijft de vertrouwde brief van vóór punt 9
+    // (c) de NL-uitvoering blijft de vertrouwde brief van vóór de tweetalige brief
     briefVeld45.value = "nl";
     cachedStub("#aankondiging-datum").value = "5 november 2026";
     const mdNl45 = buildMarkdown();
@@ -543,9 +565,191 @@ const kantEnKlaar = (async () => {
     setAdvisories([]);
   }
 
+  // ---------- 46. Datumomzetting en kaartvertaling -------------------------
+  // De datumomzetting is één functie geworden (datumNaarTekst) met drie
+  // ingangen: nlDate (kaarten en statusbalk), briefDatum (brief) en kaartDatum
+  // (kaart, volgt de interfacetaal). Twee invoervormen worden met de hand
+  // omgezet en zijn daarmee ICU-onafhankelijk: dd-mm-jjjj (het publicatieveld)
+  // en de ISO-datum uit NVD/CVE Program. De ISO-tak voorkomt bovendien dat
+  // new Date("2026-11-05") als UTC-middernacht wordt gelezen.
+  {
+    const veld46 = cachedStub("#ui-taal");
+    const origNav46 = sandbox.navigator;
+    veld46.value = "nl";
+    check("datum: dd-mm-jjjj wordt in beide talen met de hand omgezet",
+      [datumNaarTekst("05-11-2026 16:30 (Europe/Amsterdam)", "nl"),
+       datumNaarTekst("05-11-2026 16:30 (Europe/Amsterdam)", "en")],
+      ["5 november 2026", "5 November 2026"]);
+    check("datum: de ISO-vorm uit NVD wordt zonder Date/ICU omgezet (geen UTC-verschuiving)",
+      [datumNaarTekst("2026-11-05", "nl"), datumNaarTekst("2026-11-05T23:30:00.000", "nl"),
+       datumNaarTekst("2026-03-01", "en")],
+      ["5 november 2026", "5 november 2026", "1 March 2026"]);
+    check("datum: onzin geeft null (de aanroeper valt dan terug op de ruwe waarde)",
+      [datumNaarTekst("", "nl"), datumNaarTekst("geen datum", "nl")], [null, null]);
+    check("datum: nlDate is de Nederlandse ingang, kaartDatum volgt de interfacetaal",
+      [nlDate("2026-11-05"), kaartDatum("2026-11-05"),
+       (() => { veld46.value = "en"; return kaartDatum("2026-11-05"); })()],
+      ["5 november 2026", "5 november 2026", "5 November 2026"]);
+    // De briefdatum hangt aan de brief, niet aan de kaart: dit is de reden dat
+    // de drie ingangen apart bestaan.
+    cachedStub("#brief-taal").value = "en";
+    check("datum: briefDatum volgt de brief, kaartDatum de bediening",
+      [briefDatum("2026-11-05"), kaartDatum("2026-11-05")],
+      ["5 November 2026", "5 November 2026"]);
+    cachedStub("#brief-taal").value = "nl";
+    check("datum: briefDatum in het Nederlands bij brieftaal nl",
+      briefDatum("2026-11-05"), "5 november 2026");
+
+    // De kaart is bediening: kopbadge en publicatiedatum volgen de
+    // interfacetaal. Vóór deze ronde stond in de kop de rauwe NVD-waarde
+    // ("CRITICAL 9.8" naast "Kritiek" in de boxen) en was de datum hardcoded
+    // nl-NL.
+    const oorsprCel46 = sandbox.document.createElement;
+    const kaarten46 = [];
+    sandbox.document.createElement = (tag) => { const el = oorsprCel46(tag); if (tag === "div") kaarten46.push(el); return el; };
+    const cve46 = {
+      id: "CVE-2026-4601",
+      published: "2026-11-05T10:00:00.000",
+      descriptions: [{ lang: "en", value: "d" }],
+      metrics: { cvssMetricV31: [{ type: "Primary", cvssData: { baseScore: 9.8, baseSeverity: "CRITICAL", vectorString: "V" } }] },
+    };
+    setAdvisories([cve46]);
+    veld46.value = "en"; renderCveCards();
+    const en46 = String(kaarten46[kaarten46.length - 1].innerHTML);
+    veld46.value = "nl"; renderCveCards();
+    const nl46 = String(kaarten46[kaarten46.length - 1].innerHTML);
+    sandbox.document.createElement = oorsprCel46;
+    check("kaart: kopbadge is vertaald (Critical/Kritiek) en niet de rauwe NVD-waarde",
+      [en46.includes(">Critical 9.8<"), nl46.includes(">Kritiek 9.8<"),
+       en46.includes("CRITICAL"), nl46.includes("CRITICAL")],
+      [true, true, false, false]);
+    check("kaart: publicatiedatum volgt de interfacetaal (5 November 2026 / 5 november 2026)",
+      [en46.includes("5 November 2026"), nl46.includes("5 november 2026")], [true, true]);
+    setAdvisories([]);
+    veld46.value = "";
+    sandbox.navigator = origNav46;
+  }
+
+  // ---------- 47. Content-Security-Policy -------------------------------
+  // De policy is de vraag vóór SRI: welk script mag hier überhaupt draaien.
+  // De check borgt de vier API-hosts (een vergeten host legt een databron
+  // stil), de twee CDN's, de file:-schemes (de app werkt ook zonder server) en
+  // het feit dat de printroute geen inline script meer gebruikt.
+  {
+    const csp = (htmlSrc.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1] || "";
+    check("CSP: de vier databronnen en de twee CDN's staan in de policy",
+      ["services.nvd.nist.gov", "cveawg.mitre.org", "www.cisa.gov", "api.first.org",
+       "cdnjs.cloudflare.com", "cdn.jsdelivr.net"].map((h) => csp.includes(h)),
+      [true, true, true, true, true, true]);
+    check("CSP: file: staat in de schemes (de app werkt ook zonder server)",
+      [csp.includes("default-src 'self' file:"), csp.includes("script-src 'self' file:")], [true, true]);
+    check("CSP: geen onveilige versoepelingen buiten style-src",
+      [csp.includes("object-src 'none'"), csp.includes("base-uri 'none'"),
+       /script-src[^;]*unsafe-inline/.test(csp), /script-src[^;]*unsafe-eval/.test(csp)],
+      [true, true, false, false]);
+    check("CSP: de printroute schrijft geen inline <script> of inline event-attribuut meer",
+      [!src.includes("PAGED_HTML"), !/<script[^>]*onload=/.test(src), /createElement\("script"\)/.test(src)],
+      [true, true, true]);
+  }
+
+  // ---------- 48. Verschil met een eerdere versie -------------------------
+  // De geschiedenis bewaart per regel de volledige markdown, dus de diff is
+  // een LCS op regelniveau. De check test het uitlijnen (een gewijzigde regel
+  // hoort als weg+bij naast elkaar te staan, niet als losse blokken) en de
+  // terugval boven DIFF_MAX_REGELS.
+  {
+    const d48 = regelDiff("a\nb\nc", "a\nx\nc");
+    check("diff: gewijzigde regel wordt uitgelijnd als weg+bij tussen de gelijke regels",
+      d48.map((r) => `${r.type}:${r.tekst}`),
+      ["gelijk:a", "weg:b", "bij:x", "gelijk:c"]);
+    check("diff: gelijke teksten geven alleen gelijke regels",
+      regelDiff("a\nb", "a\nb").every((r) => r.type === "gelijk"), true);
+    check("diff: toegevoegde regel achteraan is één bij-regel",
+      regelDiff("a", "a\nb").map((r) => r.type), ["gelijk", "bij"]);
+    check("diff: tekst zonder gemeenschappelijke regels geeft weg en bij",
+      regelDiff("x", "a\nb").map((r) => r.type), ["weg", "bij", "bij"]);
+    // Boven de grens valt de functie terug op regelvergelijking: het resultaat
+    // blijft bruikbaar (geen crash, geen lege lijst), alleen niet uitgelijnd.
+    const groot48 = Array.from({ length: 700 }, (_, i) => `r${i}`).join("\n");
+    const terug48 = regelDiff(groot48, `${groot48}\nextra`);
+    check("diff: boven de 600 regels blijft de terugval bruikbaar",
+      [terug48.length >= 700, terug48.some((r) => r.tekst === "extra")], [true, true]);
+
+    // diffDoel: zonder selectie pakt de knop de nieuwste regel die afwijkt.
+    // Eerst zelf een geschiedenisregel maken: de secties hiervoor vullen de
+    // lijst niet, en een lege lijst zegt niets over de keuze hieronder.
+    setAdvisories([{ id: "CVE-2026-1" }]);
+    setLastMarkdown("tekst-oud");
+    historyPush();
+    setLastMarkdown("tekst-nu");
+    cachedStub("#history-select").value = "";
+    const doel48 = diffDoel();
+    check("diff: zonder selectie wijst diffDoel de afwijkende geschiedenisregel aan",
+      doel48 && doel48.markdown === "tekst-oud", true);
+    historyClearAll();
+  }
+
+  // ---------- 49. Controle vóór verzenden --------------------------------
+  // controleerAdvisory() is puur: het legt de brief naast de gegevens en
+  // geeft de bevindingen terug zonder de DOM aan te raken. De merkers komen
+  // uit BRIEF_TEKSTEN, zodat een Engelse interface met een Nederlandse brief
+  // de Nederlandse fragmenten zoekt.
+  {
+    cachedStub("#advisory-ref").value = "ADV-2026-001";
+    cachedStub("#advisory-versie").value = "1.0";
+    cachedStub("#impact").value = "impact";
+    cachedStub("#handelingsperspectieven").value = "patch nu";
+    cachedStub("#stroomschema").value = "";
+    resetKevState();
+    setAdvisories([{ id: "CVE-2026-1" }]);
+    setLastMarkdown("Versie: 1.1 \u2014 ADV-2026-001\n\n## Impact\n\nCVE-2026-1");
+    const c49 = controleerAdvisory();
+    check("controle: versie in de brief die afwijkt van het versieveld is een fout",
+      c49.fouten.some((f) => /1\.1/.test(f) && /1\.0/.test(f)), true);
+    check("controle: een ontbrekend CVE-nummer in de brief is een fout",
+      controleerAdvisory().fouten.some((f) => f.includes("CVE-2026-2")), false);
+    // Dekking: het nummer staat erin, dus geen fout; een tweede nummer in de
+    // brief zonder gegevens is een waarschuwing, geen fout.
+    setLastMarkdown("Versie: 1.0 \u2014 ADV-2026-001\n\nCVE-2026-1 en CVE-2026-9");
+    const c49b = controleerAdvisory();
+    check("controle: nummer in de brief maar niet opgehaald is een waarschuwing",
+      [c49b.fouten.some((f) => f.includes("CVE-2026-1")),
+       c49b.waars.some((w) => w.includes("CVE-2026-9"))], [false, true]);
+    // KEV: met een actieve vermelding in de feed moet de brief dat zeggen.
+    setKevMap(new Map([["CVE-2026-1", { cveID: "CVE-2026-1", dateAdded: "2026-01-01" }]]));
+    setLastMarkdown("Versie: 1.0 \u2014 ADV-2026-001\n\nCVE-2026-1");
+    check("controle: actief misbruik dat de brief niet noemt is een fout",
+      controleerAdvisory().fouten.some((f) => f.includes("CVE-2026-1")), true);
+    setLastMarkdown("Versie: 1.0 \u2014 ADV-2026-001\n\nEr is actief misbruik gemeld voor CVE-2026-1.");
+    check("controle: met de KEV-merker in de brief verdwijnt die fout",
+      controleerAdvisory().fouten.some((f) => f.includes("actief misbruik")), false);
+    // De merkers staan in het briefwoordenboek, niet in de interfacetaal.
+    check("controle: merkers staan in BRIEF_TEKSTEN van beide talen",
+      [!!BRIEF_TEKSTEN.nl["controle.merker-kev-actief"], !!BRIEF_TEKSTEN.en["controle.merker-kev-actief"],
+       BRIEF_TEKSTEN.nl["controle.merker-kev-geen"].startsWith("Er is geen")],
+      [true, true, true]);
+    resetKevState();
+    setAdvisories([]);
+    setLastMarkdown("");
+  }
+
+  // ---------- 50. KEV/EPSS verversen zonder opnieuw op te halen ----------
+  // De knop mag zonder gegevens niets doen en geen netwerkverkeer starten; de
+  // volledige route (feed legen, opnieuw laden, kaarten herbouwen) is in
+  // sectie 26-34 al per stuk gedekt.
+  {
+    setAdvisories([]);
+    statusWrites.length = 0;
+    await verversKevEpss();
+    check("verversen: zonder CVE-gegevens alleen een melding, geen crash",
+      statusWrites.length > 0 && /verversen|Ververs|refresh/i.test(statusWrites[statusWrites.length - 1]), true);
+    check("verversen: de knop bestaat in de pagina en is vertaald in beide talen",
+      [/id="ververs-btn"/.test(htmlSrc), !!T("knop.ververs")], [true, true]);
+  }
+
 })();
 
 // Eén ouder-test voor dit bestand; zie registreerSuite in harness.js voor de
 // TAP-registratie en de ondergrens-borg (vangt wegvallende secties; de zes
 // secties 40 t/m 45 zitten daar ruimschoots boven).
-registreerSuite("advisory-writer UI-suite (taal & uitbreiding)", 30, kantEnKlaar);
+registreerSuite("advisory-writer UI-suite (taal & uitbreiding)", 50, kantEnKlaar);

@@ -14,7 +14,7 @@
    style.css), de mini-renderer mdToHtml (koppen, lijsten, tabellen,
    inline-opmaak, autolink, escaping, codeblok), de print-PDF-CSS
    (paginanummers en lopende kop via @page-margeboxen, koptekst-striping,
-   iframe-opruiming via afterprint, favicon), de cosmetica uit de schone run
+   iframe-opruiming via afterprint, favicon), de cosmetica
    (geschiedenisherstel zonder CVE-gegevens wist oude kaarten, de _cached-
    vlag blijft buiten de opslag-JSON terwijl _descEdit bewaard blijft, en
    het cache-toggle-label heeft geen inline style meer), de EPSS-exploitkans
@@ -160,7 +160,7 @@ check("benoemProducten: lijstjes in looptekst", [
 ], ["OpenSSH", "nginx en OpenSSL", "a, b en c", "a, b, c e.a.", null]);
 // Titel/aankondiging noemen nu álle producten (buildMarkdown gebruikt
 // productLijst = benoemProducten(...), niet langer alleen het eerste product).
-// Sinds de tweetalige brief (punt 9) lopen titel en aankondiging via
+// Sinds de tweetalige brief lopen titel en aankondiging via
 // B("…", { …, product: productLijst }) in plaats van een template-literal;
 // de boodschap van deze check (titel en aankondiging noemen de volledige
 // productopsomming, niet alleen het eerste product) is dezelfde gebleven.
@@ -237,7 +237,7 @@ check("discardedCveTokens: typos komen terug, geldige niet",
   ["2026-99999", "CVE2026-1"]);
 check("discardedCveTokens: alles geldig -> leeg", discardedCveTokens("CVE-2026-1001, CVE-2026-1002"), []);
 
-// 9. Punt 5: geen ruis van niet-CVE-woorden, wel geplakte leestekens
+// 9. Geen ruis van niet-CVE-woorden, wel geplakte leestekens
 // accepteren en duplicaten samenvoegen.
 check("cleanCveToken: leestekens aan de rand gaan eraf, hoofdletters erop",
   cleanCveToken("  -CVE-2026-123158.  "), "CVE-2026-123158");
@@ -347,7 +347,7 @@ const kantEnKlaar = (async () => {
 
   sandbox.fetch = origFetch;
 
-  // ---------- 12b. alleen netwerkcalls worden vertraagd (fix 2) ----------
+  // ---------- 12b. alleen netwerkcalls worden vertraagd ---------------------
   // CVE-2026-77 staat in de cache (sectie 12); de vijf andere niet.
   const zes = ["CVE-2026-77", "CVE-2026-81", "CVE-2026-82", "CVE-2026-83", "CVE-2026-84", "CVE-2026-85"];
   const metCache = netIndexen(zes, true);
@@ -366,6 +366,10 @@ const kantEnKlaar = (async () => {
   const zonderCache = netIndexen(zes, false); // vink "Vers ophalen"
   check("'Vers ophalen': alles telt mee, wél opschaling",
     [zonderCache.count, nvdStapMs(zonderCache.count, false)], [6, 6500]);
+  // De NVD-limiet geldt per verzoek, niet per nummer: de app deelt de
+  // netwerkset daarom eerst in chunks en geeft dat aantal aan nvdStapMs.
+  check("stapgrootte: de app geeft het aantal chunks door, niet het aantal nummers",
+    /nvdStapMs\(chunks\.length/.test(src), true);
 
   // ---------- 13. geschiedenis van advisory's ----------
   setAdvisories([cvePatch("CVE-2026-1", "nginx", "1.31.9")]);
@@ -377,6 +381,15 @@ const kantEnKlaar = (async () => {
   setLastMarkdown("tekst-2");
   historyPush();
   check("geschiedenis: nieuwste regel bovenaan", [historyRead().length, historyRead()[0].markdown], [2, "tekst-2"]);
+  // Dedup over de HELE lijst: een ouder item herstellen en opnieuw opslaan
+  // verplaatst het naar boven in plaats van er een duplicaat van te maken.
+  const oudKey = historyRead()[1].key;
+  historyRestore(oudKey);
+  historyPush();
+  check("geschiedenis: een hersteld ouder item wordt verplaatst, niet gedupliceerd",
+    [historyRead().length, historyRead()[0].markdown,
+     historyRead().filter((e) => e.markdown === "tekst-1").length],
+    [2, "tekst-1", 1]);
   for (let i = 3; i <= 12; i++) { setLastMarkdown(`tekst-${i}`); historyPush(); }
   check("geschiedenis: plafond van 8 regels", historyRead().length, 8);
   const histKey = historyRead()[0].key;
@@ -384,7 +397,7 @@ const kantEnKlaar = (async () => {
   historyRestore(histKey);
   check("geschiedenis: herstel zet advisory-gegevens terug", getAdvisories().map((c) => c.id), ["CVE-2026-1"]);
 
-  // ---------- 13b. geschiedenis: veldsnapshots en wissen (fix 2) ----------
+  // ---------- 13b. geschiedenis: veldsnapshots en wissen --------------------
   // Veldwaarden vastleggen bij het pushen: de briefvelden van dat moment,
   // zonder browservoorkeuren (API-sleutel) en zonder het CVE-veld.
   cachedStub("#advisory-title").value = "Testtitel";
@@ -435,7 +448,7 @@ const kantEnKlaar = (async () => {
     cachedStub("#history-select").value, keyA);
   setAdvisories([]);
 
-  // ---------- 14. voortgangsmelding en herkenningshint (fix 3 en 4) ----------
+  // ---------- 14. voortgangsmelding en herkenningshint ---------------------
   // De statusWrites-lijst komt na de splitsing uit de harness (gedeeld met
   // de secties 23, 25, 31, 34, 37 en 38 in de andere bestanden).
 
@@ -482,7 +495,7 @@ const kantEnKlaar = (async () => {
     statusWrites[statusWrites.length - 1].startsWith("Klaar. 2 CVE(s) verwerkt"), true);
 
   // Tweede run: alles staat in de cache — de startmelding zegt dat expliciet
-  // en er gaan geen NVD-calls meer weg (cache-bewuste melding, fix 1+3).
+  // en er gaan geen NVD-calls meer weg (cache-bewuste melding).
   statusWrites.length = 0;
   const nvdCallsVooraf = nvdCalls;
   await generate();
@@ -491,7 +504,7 @@ const kantEnKlaar = (async () => {
   check("voortgang: cachede run doet géén nieuwe NVD-calls",
     nvdCalls, nvdCallsVooraf);
 
-  // Punt 4 schone run: try/finally rond de ophaal- en renderfase. Een
+  // try/finally rond de ophaal- en renderfase. Een
   // onverwachte fout (hier afgedwongen via een gooiende createElement in
   // renderCveCards) mocht de genereerknop niet eeuwig op disabled laten
   // staan, en de statusbalk moest van "Ophalen..." naar een foutmelding.
@@ -542,7 +555,7 @@ const kantEnKlaar = (async () => {
     cachedStub("#pdf-btn").disabled = false;
     cachedStub("#pdf-opmaak").disabled = false;
     statusWrites.length = 0;
-    // Verwachte console-waarschuwing van de mislukte bundelcall (verbeterpunt 4):
+    // Verwachte console-waarschuwing van de mislukte bundelcall:
     // vm-console tijdelijk afzetten, zoals bij de andere afgedwongen foutpaden.
     const origConsole14b = sandbox.console;
     sandbox.console = { log: noop, warn: noop, error: noop };
@@ -569,12 +582,12 @@ const kantEnKlaar = (async () => {
     /id="tab-raw"[^>]+aria-pressed="false"/.test(htmlSrc), true);
   check("a11y: raw-textarea heeft eigen aria-label",
     /id="advisory-raw"[^>]+aria-label=/.test(htmlSrc), true);
-  check("a11y: API-sleutelveld is wachtwoordveld (fix 7)",
+  check("a11y: API-sleutelveld is wachtwoordveld",
     /type="password" id="nvd-apikey" autocomplete="off"/.test(htmlSrc), true);
-  // Regressie van fix 7: het wachtwoordveld moet meedraaien in dezelfde
+  // Regressie van die fix: het wachtwoordveld moet meedraaien in dezelfde
   // veldselectoren als de andere inputs, anders verliest het zijn donkere
   // thema-stijl en rendert het als wit browser-standaardveld.
-  check("stijl: wachtwoordveld valt onder de gewone veldstijl (fix 7-regressie)",
+  check("stijl: wachtwoordveld valt onder de gewone veldstijl",
     /input\[type="text"\],\s*input\[type="password"\],\s*textarea,\s*select\s*\{/.test(cssSrc), true);
   check("a11y: beschrijving-veld op de kaart heeft aria-label",
     /textarea class="desc-edit"[^>]+aria-label=/.test(src), true);
@@ -598,7 +611,20 @@ const kantEnKlaar = (async () => {
       .includes("<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>"), true);
   check("mdToHtml: inline-opmaak vet, schuin, code en koppeling",
     mdToHtml("**vet** *schuin* `code` [klik](https://x.nl/a)"),
-    "<p><strong>vet</strong> <em>schuin</em> <code>code</code> <a href=\"https://x.nl/a\" target=\"_blank\" rel=\"noopener\">klik</a></p>");
+    "<p><strong>vet</strong> <em>schuin</em> <code>code</code> <a href=\"https://x.nl/a\" target=\"_blank\" rel=\"noopener noreferrer\">klik</a></p>");
+  // Koppelingen met een uitvoerbaar schema worden kale tekst in plaats van
+  // een href: de advisorytekst bevat gebruikersinvoer (bewerkbare
+  // beschrijvingen) en de preview zet die als HTML neer.
+  check("mdToHtml: javascript:, data: en vbscript: worden geen koppeling",
+    [mdToHtml("[klik](javascript:alert)"), mdToHtml("[klik](data:text/html,x)"),
+     mdToHtml("[klik](vbscript:x)")],
+    ["<p>klik</p>", "<p>klik</p>", "<p>klik</p>"]);
+  check("mdToHtml: http(s), mailto, relatief en anker blijven koppelingen",
+    [mdToHtml("[a](https://x.nl)").includes("<a href=\"https://x.nl\""),
+     mdToHtml("[a](mailto:c@x.nl)").includes("<a href=\"mailto:c@x.nl\""),
+     mdToHtml("[a](/pad)").includes("<a href=\"/pad\""),
+     mdToHtml("[a](#kop)").includes("<a href=\"#kop\"")],
+    [true, true, true, true]);
   check("mdToHtml: kale URL wordt klikbaar (autolink)",
     mdToHtml("Zie https://example.com/a voor meer").includes('href="https://example.com/a"'), true);
   // Autolink mocht de afsluitende punt (of het sluitende haakje) van de zin
@@ -620,7 +646,7 @@ const kantEnKlaar = (async () => {
      mdToHtml("---").includes("<hr>"),
      mdToHtml("regel een\nregel twee").includes("<p>regel een regel twee</p>")], [true, true, true]);
 
-  // --- 17. print-PDF: paginanummers, lopende kop en favicon (fix 9) --------
+  // --- 17. print-PDF: paginanummers, lopende kop en favicon --------------
   check("pdf: paginanummers via @page-margebox (counter(page) / counter(pages))",
     /@bottom-center\s*\{[^}]*counter\(page\)[^}]*counter\(pages\)/.test(src), true);
   check("pdf: lopende kop op elke pagina met advisorynummer/titel",
@@ -643,8 +669,8 @@ const kantEnKlaar = (async () => {
   check("favicon: inline SVG-favicon in index.html (geen extra verzoek)",
     /rel="icon"[^>]*data:image\/svg\+xml/.test(htmlSrc), true);
 
-  // --- 18. cosmetica uit de schone run (punten 2, 3 en 4) ----------------
-  // Punt 2: een geschiedenisitem zónder CVE-gegevens moest de kaarten van
+  // --- 18. cosmetica (drie kleine afwerkingen) ----------------------------
+  // Een geschiedenisitem zónder CVE-gegevens moest de kaarten van
   // de vorige advisory van het scherm halen (oud gedrag: ze bleven staan).
   const lijstLeeg = historyRead();
   lijstLeeg.unshift({ key: "leeg-item", label: "02-02", cves: [], markdown: "m-leeg", fields: {}, advisories: [] });
@@ -656,7 +682,7 @@ const kantEnKlaar = (async () => {
     [cachedStub("#cve-cards").innerHTML,
      cachedStub("#data-panel").classLog.some(([op, c]) => op === "add" && c === "hidden")],
     ["", true]);
-  // Punt 3: de _cached-vlag zegt buiten de genereerbeurt niets en hoeft niet
+  // De _cached-vlag zegt buiten de genereerbeurt niets en hoeft niet
   // mee in de opslag; _descEdit (handmatige beschrijving) wél.
   setAdvisories([{ id: "CVE-2026-1", _descEdit: "handmatige tekst", _cached: true }]);
   setLastMarkdown("opslag-check");
@@ -666,7 +692,7 @@ const kantEnKlaar = (async () => {
     Object.prototype.hasOwnProperty.call(opgeslagen, "_cached"), false);
   check("opslag: _descEdit blijft wél bewaard (handmatige beschrijving)",
     opgeslagen._descEdit, "handmatige tekst");
-  // Punt 4: het cache-toggle-label heeft geen inline style meer in de HTML,
+  // Het cache-toggle-label heeft geen inline style meer in de HTML,
   // de halfvette tekst komt nu uit een CSS-klasse.
   check("cache-toggle: inline style uit HTML, halfvet nu via .cache-toggle .hint in CSS",
     [!htmlSrc.includes("style=\"font-weight:600\""), /\.cache-toggle \.hint\s*\{[^}]*font-weight:\s*600/.test(cssSrc)],

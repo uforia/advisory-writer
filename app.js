@@ -1,95 +1,26 @@
 /* ============================================================
-   Advisory Writer — automates security advisories.
-   Template follows de voorbeeldstructuur (CERT-stijl):
-     Versie → aanhef → aankondiging → Impact →
-     Handelingsperspectieven & Adviezen → Technische Details →
-     afsluiting → geadresseerden → Disclaimer
-   Data sources (CORS-enabled, no API key needed):
-     - NVD API 2.0 : https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=...
-       (optionele API-sleutel verhoogt de limiet; retry/backoff ingebouwd;
-       per beurt gebundeld opgehaald via parameter cveIds, max 20 nummers
-       per chunk, met terugval per nummer voor wat de bundelrespons niet
-       teruggeeft of als de hele bundelcall faalt; een mislukte bundelcall
-       logt een console-waarschuwing met het app-prefix)
-     - CVE Program API (fallback): https://cveawg.mitre.org/api/cve/...
-   KEV/SSVC (actief misbruik) komt primair uit de NVD-respons zelf
-   (velden cisaExploitAdd/cisaActionDue en metrics.ssvcV*); de KEV-feed is
-   terugval en wordt alleen opgehaald als die velden ontbreken. De
-   KEV-terugval en de EPSS-call lopen parallel (Promise.all na de
-   CVE-fase): de traagste van de twee bepaalt de duur van de fase, niet
-   de som van beide:
-   https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
-   EPSS (exploitkans) komt van de FIRST EPSS-API
-   (https://api.first.org/data/v1/epss?cve=...): één gebundeld verzoek per
-   beurt, 24 uur per browser gecachet; de badge op de kaart en de regel in
-   Technische Details vallen netjes weg als de API onbereikbaar is of het
-   CVE-nummer niet in het model staat.
-   Distributeurtrackers: de advisory sluit een vaste set controlelinks per
-   CVE-nummer af (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en
-   Alpine), aangevuld met extra per-CVE-links uit de NVD-referenties van het
-   eigen nummer (Rocky Linux, Arch Linux, Amazon ALAS-console en Oracle
-   Linux); zie distributeurRegels().
-   Stroomschema: een optionele afbeelding-URL (bijv. een eigen beslisboom of
-   procesplaatje) kan als beeld onder de Handelingsperspectieven & Adviezen
-   worden gezet; zie stroomRegelTekst(). Een geweigerd URL-schema laat de
-   beeldregel niet meer woordloos vallen: de statusbalk meldt de weigering
-   (helper stroomWaarschuwing, toonmoment toonStroomStatus) bij live-herbouw
-   én in de afsluitende melding van genereren.
-   PDF-export: jsPDF (CDN) maakt een echte PDF-download met paginanummers en
-   lopende kop; zonder die bibliotheek (offline of geblokkeerd) of met het
-   vink "PDF via printdialoog" blijft de browserprintdialoog de route. De
-   knop "PDF met opmaak" fotografeert de preview met html2canvas (CDN) en
-   plakt die als raster op een PDF; ontbreekt die bibliotheek of faalt het
-   tekenen, dan valt ook die knop terug op de printdialoog. Beide PDF-routes
-   wachten eerst op ladende afbeeldingen (gedeelde wachtOpPlaatjes-helper),
-   zodat de raster-route zijn kopposities op de juiste hoogtes meet. Beide
-   CDN-scripts laden async en zijn SRI-gepind. De printdialoog zelf krijgt
-   een upgrade via paged.js (optie 3): de pagedjs-polyfill (jsDelivr,
-   sha256-SRI) wordt in het print-iframe geladen en paginéért het document
-   echt (margeboxen in elke browser, breukbescherming op regelgeometrie);
-   is de CDN er niet of te traag, dan print de dialoog kaal zoals altijd.
-   Extra bediening: live-herbouw van de advisory bij veldwijzigingen,
-   staatsherstel na herladen (LocalStorage), deellink via ?cve=...-parameter
-   (op file:// valt die terug op het eigen adres, want daar is origin "null"),
-   de taal van de CVE-beschrijvingen is kiesbaar via het veld "Beschrij-
-   vingstaal" (auto volgt de browsertaal, NL/EN vast; alleen de opgehaalde
-   beschrijving volgt de keuze; zie taalVoorkeur()/kiesBeschrijving()) en
-   de bediening is volledig tweetalig via het veld "Interfacetaal"
-   (woordenboek UI_TEKSTEN met T()/vertaalUi(); zie uiTaal()) en de brief
-   is tweetalig via het veld "Taal brief" (woordenboek BRIEF_TEKSTEN met
-   B()/briefTaal(); standaard Nederlands; punt 9),
-   CVE-fetchcache (sessionStorage), bewerkbare raw-markdown en een
-   geschiedenis van de laatste advisory's, waarin elke regel een eigen naam
-   kan krijgen via het labelveld naast de dropdown; de CVE-records gaan
-   compact de opslag in (compactAdvisory: alleen wat bouwer en kaart nodig
-   hebben, referenties gekapt op de getoonde zes). Na een beurt met een
-   zachte uitval (mislukte nummers, KEV/EPSS-uitval of een geweigerd
-   stroomschema) verschijnt bovendien de knop "Probeer opnieuw" onder de
-   statusbalk: één klik draait een volledige generatie en heft de
-   KEV/EPSS-afkoelperiode op (optie 7). De KEV-/EPSS-verzoeken
-   die bij een herstel op de achtergrond lopen, zijn afbreekbaar: een nieuwe
-   generatie kapt ze af in plaats van er dubbel op na te bouwen. Het
-   knopslot tijdens genereren is gecentraliseerd: generate() schakelt vijf
-   knoppen uit en de finally zet ze voor élke uitkomst weer aan (succes,
-   onverwachte fout en vroegtijdige return bij volledige ophaalmislukking).
-   Toegankelijkheid (A11y): de statusbalk is een aria-live-region (meldingen
-   als "NVD-limiet bereikt" zijn zo ook voor schermlezers hoorbaar) en
-   krijgt tijdens meldingsbursts tijdelijk aria-busy, zodat een schermlezer
-   alleen de definitieve melding voorleest; de tab-knoppen zijn
-   toggle-knoppen met aria-pressed, het API-sleutelveld is type="password"
-   en de bewerkbare tekstvakken hebben een label.
-   Meertaligheid (optie 2 + punt 9): drie onafhankelijke keuzes. Het veld
-   "Beschrijvingstaal" (#taal-select) bepaalt uit welke NVD-exemplaren de
-   CVE-beschrijvingen worden gekozen (taalVoorkeur/kiesBeschrijving). Het
-   veld "Interfacetaal" (#ui-taal) vertaalt de bediening: statieveel via
-   data-i18n-attributen (vertaalUi), statusmeldingen, kaart- en
-   geschiedenisteksten via woordenboek UI_TEKSTEN met T(); "auto" volgt de
-   browsertaal en zonder browsertaal blijft de app Nederlands. Het veld
-   "Taal brief" (#brief-taal, standaard Nederlands, bewust zonder auto)
-   bepaalt de taal van de advisory zelf via woordenboek BRIEF_TEKSTEN met
-   B(): de brief is product, niet bediening, dus de browser kiest hier
-   niet over. Eigen veldteksten en een extern disclaimer.md worden niet
-   vertaald; de ingebouwde disclaimer heeft twee varianten.
+   Advisory Writer — bouwt security advisories uit CVE-nummers.
+   Eén pagina, geen build: open index.html in de browser.
+
+   Oriëntatie (de volledige uitleg staat in README.md):
+     - Vier databronnen, alle CORS-enabled en zonder verplichte
+       sleutel: NVD API 2.0, CVE Program (terugval), CISA KEV en
+       FIRST EPSS.
+     - Brief in CERT-stijl: Versie → aanhef → aankondiging → Impact →
+       Handelingsperspectieven & Adviezen → Technische Details →
+       afsluiting → geadresseerden → Disclaimer.
+     - Vier PDF-routes achter drie knoppen: jsPDF (kale tekst),
+       html2canvas-pro (raster van de preview), en de printdialoog kaal
+       of met paged.js. Elke route valt terug op de printdialoog als zijn
+       CDN-bibliotheek ontbreekt of faalt.
+     - Drie taalkeuzes: CVE-beschrijvingen, interface en brief.
+
+   Opbouw van dit bestand: DOM-referenties, woordenboeken (UI_TEKSTEN,
+   BRIEF_TEKSTEN), pure helpers (parsing, opmaak, bouwers), de
+   netwerklaag (fetch met retry/backoff en cache), de UI-laag (kaarten,
+   statusbalk, geschiedenis), export (PDF, print, deellink) en tot slot
+   de testhaak. Zoek op de scheidingsregels "// ----------" om een
+   sectie te vinden.
    ============================================================ */
 
 "use strict";
@@ -101,11 +32,11 @@ const titleInput = $("#advisory-title");
 const refInput = $("#advisory-ref");
 const dateInput = $("#pub-date");
 const prioriteitSelect = $("#prioriteit-select");
-// Taalkeuze voor de CVE-beschrijvingen (optie 2); zie taalVoorkeur().
+// Taalkeuze voor de CVE-beschrijvingen; zie taalVoorkeur().
 const taalSelect = $("#taal-select");
-// Taalkeuze van de interface (optie 2, volledig); zie uiTaal()/vertaalUi().
+// Taalkeuze van de interface; zie uiTaal()/vertaalUi().
 const uiTaalSelect = $("#ui-taal");
-// Taalkeuze van de brief (punt 9: tweetalige brief); zie briefTaal()/B().
+// Taalkeuze van de brief; zie briefTaal()/B().
 const briefTaalSelect = $("#brief-taal");
 const aankondigerInput = $("#aankondiger");
 const aankondigingDatumInput = $("#aankondiging-datum");
@@ -138,7 +69,12 @@ const historySelect = $("#history-select");
 const histLabelInput = $("#hist-label");
 const histDelBtn = $("#hist-del");
 const histClearBtn = $("#hist-clear");
-// Retry-knop na uitval (optie 7): staat in index.html verborgen en verschijnt
+const diffBtn = $("#diff-btn");
+const diffPanel = $("#diff-panel");
+const controleBtn = $("#controle-btn");
+const controlePanel = $("#controle-panel");
+const verversBtn = $("#ververs-btn");
+// Retry-knop na uitval: staat in index.html verborgen en verschijnt
 // alleen na een generatiebeurt met ten minste één zachte uitval.
 const retryBtn = $("#retry-btn");
 
@@ -155,7 +91,7 @@ let achtergrondRun = null;
 // nooit heeft aangeraakt, krijgen bij het openen hun automatische standaard
 // (publicatiedatum = nu, voorbeeld-CVE). 'Velden wissen' wist het geheugen.
 
-// ==================== MEERTALIGE UI (OPTIE 2, VOLLEDIG) ====================
+// ==================== MEERTALIGE UI ====================
 // Twee talen, één woordenboek per taal. uiTaal() volgt hetzelfde patroon als
 // taalVoorkeur(): vaste keuze boven auto, auto volgt de browsertaal; bij een
 // onbekende of ontbrekende browsertaal blijft de interface in het Nederlands
@@ -185,6 +121,19 @@ function T(sleutel, vervangers) {
   return s;
 }
 
+// Elke link die uit het woordenboek in de pagina belandt opent in een nieuw
+// tabblad; zonder rel="noopener" krijgt die pagina een window.opener naar de
+// app. Moderne browsers zetten dat impliciet (Chrome 88, Firefox 79, Safari
+// 12.1), maar het is één regel om er niet van af te hangen - en de
+// woordenboektekst hoeft dan niet op elke link afzonderlijk die attributen te
+// herhalen. mdToHtml zet dezelfde rel al op zijn eigen links.
+function beveiligLinks(el) {
+  if (!el || !el.querySelectorAll) return;
+  for (const a of el.querySelectorAll('a[target="_blank"]')) {
+    if (a.setAttribute) a.setAttribute("rel", "noopener noreferrer");
+  }
+}
+
 // Statieveel vertalen: elk element met data-i18n (tekst), data-i18n-html
 // (tekst met markup, zoals de footer en de labels met hint-span),
 // data-i18n-title, data-i18n-ph (placeholder) of data-i18n-aria (aria-label)
@@ -206,7 +155,7 @@ function vertaalUi() {
     const kh = el.getAttribute("data-i18n-html");
     const k = kh != null ? kh : el.getAttribute("data-i18n");
     if (k != null) {
-      if (kh != null) el.innerHTML = T(k);
+      if (kh != null) { el.innerHTML = T(k); beveiligLinks(el); }
       else el.textContent = T(k);
     }
     const kt = el.getAttribute("data-i18n-title");
@@ -282,7 +231,7 @@ const UI_TEKSTEN = {
     "knop.pdf": "PDF exporteren",
     "knop.pdf.title": "Download de advisory als PDF-bestand (jsPDF); vink „PDF via printdialoog” aan voor de browserprintdialoog met alle HTML-opmaak",
     "knop.pdfopmaak": "PDF met opmaak",
-    "knop.pdfopmaak.title": "Download de advisory als PDF met alle HTML-opmaak (tabelkaders, badges en het stroomschema-beeld): html2canvas fotografeert de preview als raster. Tekst is dan niet selecteerbaar; ontbreekt de CDN of faalt het tekenen, dan opent de printdialoog",
+    "knop.pdfopmaak.title": "Download de advisory als PDF met alle HTML-opmaak (tabelkaders, badges en het stroomschema-beeld): html2canvas-pro fotografeert de preview als raster. Tekst is dan niet selecteerbaar; ontbreekt de CDN of faalt het tekenen, dan opent de printdialoog",
     "vink.print": "PDF via printdialoog",
     "vink.print.title": "Genereer de PDF via de browserprintdialoog in plaats van de ingebouwde jsPDF-download (bijv. om vooraf te kijken of de opmaak klopt)",
     "knop.deellink": "Deellink kopiëren",
@@ -306,9 +255,15 @@ const UI_TEKSTEN = {
     "knop.histdel.title": "Verwijder het geselecteerde geschiedenisitem",
     "knop.histclear": "Wis alles",
     "knop.histclear.title": "Wis de volledige geschiedenislijst (het laatste resultaat voor staatsherstel blijft apart bewaard)",
+    "knop.diff": "Vergelijk met vorige versie",
+    "knop.diff.title": "Toon de verschillen tussen de advisory op het scherm en de geselecteerde geschiedenisregel (of de nieuwste regel die afwijkt)",
+    "knop.controle": "Controleer",
+    "knop.controle.title": "Loop de advisory na op versie, advisorynummer, CVE-dekking, KEV-claim, patchregel, EPSS-regel en het stroomschema voordat je hem verstuurt",
+    "knop.ververs": "Ververs KEV/EPSS",
+    "knop.ververs.title": "Haal de misbruikstatus (CISA KEV) en de exploitkans (EPSS) opnieuw op zonder de CVE-gegevens opnieuw bij NVD te halen",
     "raw.aria": "Advisorytekst in Markdown, handmatig bewerkbaar",
     "raw.title": "Handmatig bewerkbaar; veldwijzigingen bouwen de tekst daarna niet meer over (knop 'Opnieuw genereren uit velden')",
-    "footer": "Databronnen: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (actief misbruik) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploitkans). Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux, Arch Linux, de Amazon ALAS-console en Oracle Linux komen uit de NVD-referenties). PDF-export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> en, voor de download met HTML-opmaak, <a href=\"https://html2canvas.hertzen.com/\" target=\"_blank\">html2canvas</a> (CDN's; de printdialoog blijft de terugval).",
+    "footer": "Databronnen: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (actief misbruik) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploitkans). Raadpleeg voor productinformatie de distributeurtrackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux en Alpine; extra per-CVE-links zoals Rocky Linux, Arch Linux, de Amazon ALAS-console en Oracle Linux komen uit de NVD-referenties). PDF-export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> en, voor de download met HTML-opmaak, <a href=\"https://github.com/yorickshan/html2canvas-pro\" target=\"_blank\">html2canvas-pro</a> (CDN's; de printdialoog blijft de terugval).",
     "knop.retry": "Probeer opnieuw",
     "knop.retry.title": "Haal alles opnieuw op: probeert uitgevallen bronnen en mislukte nummers opnieuw (geslaagde nummers komen uit de cache)",
     // ---- runtime: statusbalk, kaarten en geschiedenis ---------------------
@@ -370,6 +325,31 @@ const UI_TEKSTEN = {
     "pdf.h2c-run": "PDF met opmaak samenstellen (preview fotograferen)...",
     "pdf.h2c-klaar": "PDF met opmaak gedownload (raster: tekst is niet selecteerbaar).",
     "pdf.h2c-fout": "html2canvas-export mislukt; printdialoog als terugval.",
+    "pdf.h2c-tehoog": "De advisory is te lang voor één canvasfoto; de printdialoog is geopend en levert dezelfde opmaak met selecteerbare tekst.",
+    "diff.kop": "Verschil met {label}: {weg} regel(s) weg, {bij} regel(s) bij",
+    "diff.gelijk": "Geen verschillen: de tekst op het scherm is gelijk aan deze geschiedenisregel.",
+    "diff.klaar": "Verschil getoond: {weg} regel(s) weg, {bij} regel(s) bij.",
+    "diff.geen": "Geen geschiedenisregel om mee te vergelijken (de lijst is leeg).",
+    "controle.kop": "Controle: {fout} fout(en), {waars} waarschuwing(en)",
+    "controle.fout": "Fout",
+    "controle.waarschuwing": "Waarschuwing",
+    "controle.ok": "Geen bevindingen: versie, nummer, CVE-dekking en misbruikclaim kloppen met de gegevens.",
+    "controle.klaar": "Controle afgerond: geen fouten, {waars} waarschuwing(en).",
+    "controle.klaar-fout": "Controle afgerond: {fout} fout(en), {waars} waarschuwing(en).",
+    "controle.versie": "De versie in de brief ({brief}) wijkt af van het versieveld ({veld}).",
+    "controle.ref": "Het advisorynummer {ref} staat niet in de brief.",
+    "controle.cve-ontbreekt": "Opgehaald maar niet in de brief: {lijst}.",
+    "controle.cve-extra": "In de brief maar niet opgehaald: {lijst}.",
+    "controle.kev-actief": "De bron meldt actief misbruik voor {lijst}, maar de brief zegt dat niet.",
+    "controle.kev-geen": "De brief mist de KEV-regel terwijl er wel misbruikstatus beschikbaar is.",
+    "controle.patch": "Voor {lijst} is een patchversie bekend, maar de brief noemt geen patchregel.",
+    "controle.epss": "De brief mist de EPSS-regel terwijl er een score beschikbaar is.",
+    "controle.impact": "Het impactveld is leeg: de brief gebruikt de standaardimpact.",
+    "controle.handel": "Er zijn geen eigen handelingsperspectieven ingevuld.",
+    "controle.stroom": "Stroomschema: {melding}",
+    "ververs.bezig": "KEV en EPSS verversen...",
+    "ververs.klaar": "Misbruikstatus ververst voor {n} CVE(s); {veranderd} status(sen) gewijzigd.",
+    "ververs.geen": "Er zijn nog geen CVE-gegevens om te verversen.",
   },
   en: {
     "paginatitel": "Advisory Writer — Security Advisories",
@@ -428,7 +408,7 @@ const UI_TEKSTEN = {
     "knop.pdf": "Export PDF",
     "knop.pdf.title": "Download the advisory as a PDF file (jsPDF); tick “PDF via print dialog” for the browser print dialog with all HTML formatting",
     "knop.pdfopmaak": "Formatted PDF",
-    "knop.pdfopmaak.title": "Download the advisory as a PDF with all HTML formatting (table borders, badges and the flowchart image): html2canvas photographs the preview as a raster. Text is then not selectable; if the CDN is missing or drawing fails, the print dialog opens",
+    "knop.pdfopmaak.title": "Download the advisory as a PDF with all HTML formatting (table borders, badges and the flowchart image): html2canvas-pro photographs the preview as a raster. Text is then not selectable; if the CDN is missing or drawing fails, the print dialog opens",
     "vink.print": "PDF via print dialog",
     "vink.print.title": "Generate the PDF via the browser print dialog instead of the built-in jsPDF download (e.g. to check the formatting first)",
     "knop.deellink": "Copy share link",
@@ -452,9 +432,15 @@ const UI_TEKSTEN = {
     "knop.histdel.title": "Delete the selected history entry",
     "knop.histclear": "Clear all",
     "knop.histclear.title": "Clear the entire history list (the last result for state restore is kept separately)",
+    "knop.diff": "Compare with previous version",
+    "knop.diff.title": "Show the differences between the advisory on screen and the selected history entry (or the newest entry that differs)",
+    "knop.controle": "Check",
+    "knop.controle.title": "Review the advisory for version, advisory number, CVE coverage, KEV claim, patch line, EPSS line and the flowchart before you send it",
+    "knop.ververs": "Refresh KEV/EPSS",
+    "knop.ververs.title": "Fetch the exploitation status (CISA KEV) and the exploit probability (EPSS) again without re-fetching the CVE data from NVD",
     "raw.aria": "Advisory text in Markdown, manually editable",
     "raw.title": "Manually editable; field changes no longer rebuild the text afterwards (button 'Regenerate from fields')",
-    "footer": "Data sources: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (active exploitation) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploit probability). For product information consult the distributor trackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux and Alpine; additional per-CVE links such as Rocky Linux, Arch Linux, the Amazon ALAS console and Oracle Linux come from the NVD references). PDF export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> and, for the download with HTML formatting, <a href=\"https://html2canvas.hertzen.com/\" target=\"_blank\">html2canvas</a> (CDNs; the print dialog remains the fallback).",
+    "footer": "Data sources: <a href=\"https://nvd.nist.gov/developers/vulnerabilities\" target=\"_blank\">NVD API 2.0</a> · <a href=\"https://cveproject.github.io/docs/api\" target=\"_blank\">CVE Program API</a> · <a href=\"https://www.cisa.gov/known-exploited-vulnerabilities-catalog\" target=\"_blank\">CISA KEV</a> (active exploitation) · <a href=\"https://api.first.org/data/v1/epss\" target=\"_blank\">FIRST EPSS</a> (exploit probability). For product information consult the distributor trackers (Debian, Ubuntu, Red Hat, SUSE, Fedora, Amazon Linux and Alpine; additional per-CVE links such as Rocky Linux, Arch Linux, the Amazon ALAS console and Oracle Linux come from the NVD references). PDF export via <a href=\"https://github.com/parallax/jsPDF\" target=\"_blank\">jsPDF</a> and, for the download with HTML formatting, <a href=\"https://github.com/yorickshan/html2canvas-pro\" target=\"_blank\">html2canvas-pro</a> (CDNs; the print dialog remains the fallback).",
     "knop.retry": "Try again",
     "knop.retry.title": "Fetch everything again: retries failed sources and failed numbers (successful numbers come from the cache)",
     // ---- runtime: statusbalk, kaarten en geschiedenis ---------------------
@@ -516,10 +502,35 @@ const UI_TEKSTEN = {
     "pdf.h2c-run": "Composing formatted PDF (photographing the preview)...",
     "pdf.h2c-klaar": "Formatted PDF downloaded (raster: text is not selectable).",
     "pdf.h2c-fout": "html2canvas export failed; print dialog as fallback.",
+    "pdf.h2c-tehoog": "The advisory is too long for a single canvas capture; the print dialog has been opened and delivers the same formatting with selectable text.",
+    "diff.kop": "Difference from {label}: {weg} line(s) removed, {bij} line(s) added",
+    "diff.gelijk": "No differences: the text on screen equals this history entry.",
+    "diff.klaar": "Difference shown: {weg} line(s) removed, {bij} line(s) added.",
+    "diff.geen": "No history entry to compare with (the list is empty).",
+    "controle.kop": "Check: {fout} error(s), {waars} warning(s)",
+    "controle.fout": "Error",
+    "controle.waarschuwing": "Warning",
+    "controle.ok": "No findings: version, number, CVE coverage and exploitation claim match the data.",
+    "controle.klaar": "Check finished: no errors, {waars} warning(s).",
+    "controle.klaar-fout": "Check finished: {fout} error(s), {waars} warning(s).",
+    "controle.versie": "The version in the letter ({brief}) differs from the version field ({veld}).",
+    "controle.ref": "The advisory number {ref} does not appear in the letter.",
+    "controle.cve-ontbreekt": "Fetched but not in the letter: {lijst}.",
+    "controle.cve-extra": "In the letter but not fetched: {lijst}.",
+    "controle.kev-actief": "The source reports active exploitation for {lijst}, but the letter does not say so.",
+    "controle.kev-geen": "The letter lacks the KEV line while exploitation status is available.",
+    "controle.patch": "A patch version is known for {lijst}, but the letter has no patch line.",
+    "controle.epss": "The letter lacks the EPSS line while a score is available.",
+    "controle.impact": "The impact field is empty: the letter uses the standard impact.",
+    "controle.handel": "No custom courses of action were filled in.",
+    "controle.stroom": "Flowchart: {melding}",
+    "ververs.bezig": "Refreshing KEV and EPSS...",
+    "ververs.klaar": "Exploitation status refreshed for {n} CVE(s); {veranderd} status(es) changed.",
+    "ververs.geen": "There is no CVE data to refresh yet.",
   },
 };
 
-// ==================== TWEETALIGE BRIEF (PUNT 9) ====================
+// ==================== TWEETALIGE BRIEF ====================
 // De brief is een derde, onafhankelijke taalkeuze naast bediening en
 // beschrijvingstaal: het veld "Taal brief" (#brief-taal) bepaalt in welke
 // taal de advisory zelf is opgebouwd. De brief is product, niet bediening:
@@ -600,6 +611,17 @@ const BRIEF_TEKSTEN = {
     "prod.standaard": "het betreffende product", "partij.standaard": "de leverancier",
     "meldpunt.standaard": "het CERT",
     "en.list": " en ", "lijst.ea": "e.a.",
+    // Merkers voor de controle vóór verzenden: korte fragmenten die in de
+    // brief voorkomen als de bijbehorende regel er is. Ze staan in het
+    // briefwoordenboek en niet in UI_TEKSTEN, want de brief heeft zijn eigen
+    // taalkeuze: een Engelse interface met een Nederlandse brief moet de
+    // Nederlandse fragmenten zoeken. De KEV-merkers beginnen met "Er is"
+    // respectievelijk "Er is geen", zodat de actieve merker geen deelstring
+    // is van de geruststellende.
+    "controle.merker-kev-actief": "Er is actief misbruik gemeld",
+    "controle.merker-kev-geen": "Er is geen actief misbruik gemeld",
+    "controle.merker-patch": "patch beschikbaar",
+    "controle.merker-epss": "EPSS-inschatting",
   },
   en: {
     "kop.versie": "Version:", "kop.impact": "## Impact",
@@ -643,6 +665,10 @@ const BRIEF_TEKSTEN = {
     "prod.standaard": "the product in question", "partij.standaard": "the vendor",
     "meldpunt.standaard": "the CERT",
     "en.list": " and ", "lijst.ea": "et al.",
+    "controle.merker-kev-actief": "Active exploitation is reported",
+    "controle.merker-kev-geen": "No active exploitation reported",
+    "controle.merker-patch": "patch available",
+    "controle.merker-epss": "EPSS estimate",
   },
 };
 
@@ -656,7 +682,7 @@ const MEMORIZED_FIELDS = [
 ];
 const DETAILS_KEY = "__optiesOpen";
 
-// In-memory kopie van het veldgeheugen (fix 6): saveField deed voorheen per
+// In-memory kopie van het veldgeheugen: saveField deed voorheen per
 // toetsaanslag een volledige lees-parseer-voeg-schrijf-cyclus. De cache houdt
 // de data in het geheugen; per wijziging is alleen nog een setItem nodig en
 // de JSON wordt één keer per paginalaad geparseerd. Write-through blijft:
@@ -712,7 +738,7 @@ function initFieldMemory() {
     resetBtn.addEventListener("click", () => {
       if (!confirm(T("reset.vraag"))) return;
       try { localStorage.removeItem(STORAGE_KEY); } catch { /* leeg al */ }
-      veldenCache = null; // de in-memory kop moet meewissen (fix 6)
+      veldenCache = null; // de in-memory kop moet meewissen
       clearCveCache(); // ook de CVE-fetchcache leeg: wissen = écht opnieuw
       clearEpssCache(); // idem voor de EPSS-cache
       location.reload();
@@ -1018,8 +1044,15 @@ function epssRegelTekst(cve) {
 // élke melding volledig voorlezen. Tijdens de burst wordt de regio daarom
 // als busy gemarkeerd (aria-busy); schermlezers slaan updates dan over en
 // na 400 ms meldingsstilte valt de vlag weg, zodat de definitieve melding
-// wéér wordt voorgelezen (fix 6).
+// wéér wordt voorgelezen.
 let statusBusyTimer = null;
+// Loopt er op dit moment een meldingsburst? Alleen dán wordt de regio busy
+// gezet; een losse melding gaat er ongehinderd door (zie setStatus).
+let statusBurstLoopt = false;
+// Is de vlag in deze burst daadwerkelijk gezet? Alleen dan moet de tekst na
+// het vrijgeven opnieuw worden toegewezen: zonder gezette vlag is er niets
+// onderdrukt en dus ook niets om opnieuw aan te kondigen.
+let statusBusyGezet = false;
 // Laatste melding onthouden voor de taalwissel: meldingen die via een
 // woordenboeksleutel zijn gezet (statusT) kunnen bij een wissel van
 // interfacetaal in de nieuwe taal worden herschreven (herhaalStatus);
@@ -1029,10 +1062,36 @@ let statusLaatste = { msg: "", isError: false, sleutel: null, vervangers: null }
 function setStatus(msg, isError = false, sleutel = null, vervangers = null) {
   statusLaatste = { msg, isError, sleutel, vervangers };
   statusEl.textContent = msg;
-  statusEl.style.color = isError ? "#f87171" : "";
-  statusEl.setAttribute("aria-busy", "true");
+  // Foutstaat als klasse (was een inline style): de kleur staat in style.css
+  // bij de andere statusvormgeving. De oude inline #f87171 haalde op de
+  // donkere kaart 5,3:1 en was dus niet fout, maar de kleur zat op de
+  // verkeerde plek (een tweede waarheid naast style.css); de klasse zet
+  // hem op 7,6:1.
+  if (isError) statusEl.classList.add("error");
+  else statusEl.classList.remove("error");
+  // Een losse melding onderdrukken heeft geen zin: bij één melding valt er
+  // niets te bundelen en dus ook niets te winnen. Daarom zet alleen een
+  // tweede melding binnen het venster de vlag; loopt de burst, dan blijft de
+  // regio busy tot de stilte invalt en leest de schermlezer daarna alleen de
+  // definitieve melding voor. Vóór deze ronde werd élke melding busy gezet,
+  // waardoor ook de enige melding van een beurt afhing van wat de
+  // schermlezer doet op het moment dat de vlag weer weggaat.
+  if (statusBurstLoopt) { statusEl.setAttribute("aria-busy", "true"); statusBusyGezet = true; }
+  statusBurstLoopt = true;
   clearTimeout(statusBusyTimer);
-  statusBusyTimer = setTimeout(() => statusEl.removeAttribute("aria-busy"), 400);
+  statusBusyTimer = setTimeout(() => {
+    statusBurstLoopt = false;
+    statusEl.removeAttribute("aria-busy");
+    // De tekst is gezet terwijl de regio busy was; een schermlezer die
+    // updates tijdens busy overslaat heeft na het weghalen van de vlag geen
+    // nieuwe mutatie om aan te kondigen. Daarom hier de laatste melding
+    // opnieuw toewijzen: dat is een verse mutatie ná het vrijgeven, zodat de
+    // slotmelding niet meer afhangt van wat de schermlezer met aria-busy
+    // doet. Alleen wanneer de vlag in deze burst echt gezet is: bij een
+    // losse melding is er niets onderdrukt en dus ook niets te herhalen.
+    if (statusBusyGezet) statusEl.textContent = statusLaatste.msg;
+    statusBusyGezet = false;
+  }, 400);
 }
 function statusT(sleutel, vervangers, isError = false) {
   setStatus(T(sleutel, vervangers), isError, sleutel, vervangers);
@@ -1073,13 +1132,15 @@ function discardedCveTokens(text) {
   )];
 }
 
-// NVD-limiet zonder API-sleutel: 5 verzoeken per 30 s (rollend venster). Bij
-// meer dan 5 NETWERK-ophaalacties wordt de stap automatisch groter (cachede
-// CVE's tellen niet mee): requests met 6,5 s tussenruimte starten op 0, 6,5,
-// 13, 19,5, 26 en 32,5 s, zodat op elk moment maximaal vijf verzoeken binnen
-// het venster van 30 s liggen.
-function nvdStapMs(aantalCves, heeftSleutel) {
-  return !heeftSleutel && aantalCves > 5 ? 6500 : 1200;
+// NVD-limiet zonder API-sleutel: 5 verzoeken per 30 s (rollend venster). De
+// grens geldt per VERZOEK, niet per CVE-nummer: sinds de bundeling gaan er
+// twintig nummers in één verzoek, dus 21 tot 100 nummers zijn twee tot vijf
+// verzoeken en passen zonder wachttijd in het venster. De aanroeper geeft
+// daarom het aantal chunks door (ceil(netIds / NVD_BATCH_MAX)) en niet het
+// aantal nummers; op die telling schaalt de stap naar 6,5 s. Cachede CVE's
+// tellen in geen van beide gevallen mee: die komen niet op het netwerk.
+function nvdStapMs(aantalVerzoeken, heeftSleutel) {
+  return !heeftSleutel && aantalVerzoeken > 5 ? 6500 : 1200;
 }
 
 // Datum/tijd in de tijdzone van de lezer (Europe/Amsterdam), niet die van de
@@ -1098,28 +1159,45 @@ function nowNl() {
 const NL_MONTHS = ["januari", "februari", "maart", "april", "mei", "juni",
   "juli", "augustus", "september", "oktober", "november", "december"];
 
-// Zet "05-11-2026 16:30 (...)" om naar "5 november 2026" voor de aankondigingszin.
-function nlDate(dateStr) {
-  const m = (dateStr || "").match(/(\d{1,2})-(\d{1,2})-(\d{4})/);
-  if (m) return `${+m[1]} ${NL_MONTHS[+m[2] - 1]} ${m[3]}`;
-  const d = new Date(dateStr);
-  if (!isNaN(d)) return d.toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" });
-  return null;
-}
-
 const EN_MONTHS = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
 
-// Datumnotatie voor de brief: dezelfde omzetting als nlDate, maar in de
-// taal van de brief ("5 november 2026" of "5 November 2026"). Kaarten en
-// statusbalk houden nlDate: zij volgen de bedieningstaal, niet de brief.
-function briefDatum(dateStr) {
-  if (briefTaal() !== "en") return nlDate(dateStr);
-  const m = (dateStr || "").match(/(\d{1,2})-(\d{1,2})-(\d{4})/);
-  if (m) return `${+m[1]} ${EN_MONTHS[+m[2] - 1]} ${m[3]}`;
-  const d = new Date(dateStr);
-  if (!isNaN(d)) return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+// Eén datumomzetting voor alle drie de taalkeuzes. Twee invoervormen worden
+// met de hand omgezet en zijn daarmee onafhankelijk van de ICU-gegevens van
+// de browser: "05-11-2026 16:30 (...)" (het publicatieveld) en "2026-11-05"
+// (de ISO-datum uit NVD en CVE Program). Alleen iets anders gaat door
+// Date/toLocaleDateString, en dat is per browser/ICU verschillend - de
+// tests asserten daarom alleen op de twee expliciete vormen. De expliciete
+// ISO-tak voorkomt bovendien de klassieke val van new Date("2026-11-05"):
+// die leest UTC-middernacht en gaf westelijk van UTC de dag ervoor.
+function datumNaarTekst(dateStr, taal) {
+  const s = String(dateStr || "");
+  const mnd = taal === "en" ? EN_MONTHS : NL_MONTHS;
+  const dmy = s.match(/(\d{1,2})-(\d{1,2})-(\d{4})/);
+  if (dmy) return `${+dmy[1]} ${mnd[+dmy[2] - 1]} ${dmy[3]}`;
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${+iso[3]} ${mnd[+iso[2] - 1]} ${iso[1]}`;
+  const d = new Date(s);
+  if (!isNaN(d)) return d.toLocaleDateString(taal === "en" ? "en-GB" : "nl-NL", { day: "numeric", month: "long", year: "numeric" });
   return null;
+}
+
+// Nederlandse ingang, gebruikt door de statusbalk en de tests.
+function nlDate(dateStr) {
+  return datumNaarTekst(dateStr, "nl");
+}
+
+// Datumnotatie voor de brief: dezelfde omzetting, maar in de taal van de
+// brief ("5 november 2026" of "5 November 2026").
+function briefDatum(dateStr) {
+  return datumNaarTekst(dateStr, briefTaal());
+}
+
+// Datum op de CVE-kaart: de kaart is bediening, dus volgt de interfacetaal en
+// niet de brief. Zonder deze helper stond de publicatiedatum altijd in
+// nl-NL-notatie, ook in een Engelse interface.
+function kaartDatum(dateStr) {
+  return datumNaarTekst(dateStr, uiTaal());
 }
 
 const SEVERITY_MAP = {
@@ -1152,7 +1230,7 @@ function briefErnst(sev) {
   return briefTaal() === "en" ? (ERNT_EN[p] || p) : p;
 }
 
-// De enige HTML-escape van de app (fix 6): ook mdToHtml gebruikt deze
+// De enige HTML-escape van de app: ook mdToHtml gebruikt deze
 // helper (via esc), zodat er geen tweede, lichtere variant meer is die
 // stilzwijgend kan afwijken. De extra " ten opzichte van de oude interne
 // esc van mdToHtml is daar winst: de preview-renderer zet tekst in HTML.
@@ -1409,14 +1487,14 @@ function patchLine(cve, fallbackProduct) {
   return B("patch.regel", { id: cve.id, prod, fix });
 }
 
-// ---------- Taal van de CVE-beschrijvingen (optie 2: meertaligheid) -----
+// ---------- Taal van de CVE-beschrijvingen -------------------------------
 // Een CVE-respons bevat per beschrijving een taaltag; de NVD levert waar
 // beschikbaar meerdere talen mee (naast het Engelse CNA-exemplaar soms een
 // NVD-vertaling), en de CNA-backstop levert wat de CNA zelf aanlevert - bij
 // Nederlandstalige CNAs soms gewoon Nederlands. Deze voorkeur gaat daarom
 // alleen over de opgehaalde beschrijving, op de kaart en in Technische
-// Details; de brief heeft haar eigen keuze (#brief-taal, punt 9) en de
-// bediening de zijne (#ui-taal, optie 2). Een handmatig bewerkte
+// Details; de brief heeft haar eigen keuze (#brief-taal) en de
+// bediening de zijne (#ui-taal). Een handmatig bewerkte
 // beschrijving gaat altijd boven élke taalkeuze.
 function taalVoorkeur() {
   const v = (typeof taalSelect !== "undefined" && taalSelect && taalSelect.value) || "auto";
@@ -1495,6 +1573,24 @@ function referentiesVoorOpslag(c) {
 // Opgeslagen compacte items herstellen exact dezelfde advisory: herhaalde
 // compactie (bijv. kopiëren ná een herstel) levert opnieuw exact hetzelfde
 // object op.
+// Configurations zijn het grootste deel van een NVD-record: elke cpeMatch
+// draagt een matchCriteriaId, een vulnerable-vlag en versie-bereiken, en
+// grote CVE's hebben er honderden. De bouwer en de kaart lezen alleen de
+// criteria (extractProducts en firstProductName splitsen die op ":"), en de
+// patchversie komt uit affected, niet hier. Wat overblijft is de boomvorm
+// met de criteria; de rest is ballast in de 5 MB van LocalStorage. De
+// functie is idempotent, zodat herhaalde compactie (bijv. kopiëren ná een
+// herstel) exact hetzelfde object oplevert.
+function compactConfigurations(cfg) {
+  const knip = (n) => {
+    const uit = { cpeMatch: (n.cpeMatch || []).map((m) => ({ criteria: m.criteria })).filter((m) => m.criteria) };
+    const kinderen = (n.children || []).map(knip);
+    if (kinderen.length) uit.children = kinderen;
+    return uit;
+  };
+  return { nodes: ((cfg && cfg.nodes) || []).map(knip) };
+}
+
 function compactAdvisory(c) {
   if (c._fetchFailed) return { id: c.id, _fetchFailed: true }; // mislukte stub: niets te compacteren
   const d = Array.isArray(c.descriptions) ? c.descriptions : [];
@@ -1514,7 +1610,7 @@ function compactAdvisory(c) {
     metrics: c.metrics,
     weaknesses: c.weaknesses,
     affected: c.affected,
-    configurations: c.configurations,
+    configurations: compactConfigurations(c.configurations),
     published: c.published,
     vulnStatus: c.vulnStatus,
     cisaExploitAdd: c.cisaExploitAdd,
@@ -1572,7 +1668,7 @@ const DISTRIBUTEUR_TRACKERS = [
   ["SUSE", (id) => `https://www.suse.com/security/cve/${id}/`],
   ["Fedora", (id) => `https://cve.fedoraproject.org/#/cve/${id}`],
   ["Amazon Linux", (id) => `https://alas.aws.amazon.com/cve/html/${id}.html`],
-  // Tweede uitbreidingsronde (optie 4): Alpine. De eerdere uitzetting "geen
+  // Uitbreiding: Alpine. De eerdere uitzetting "geen
   // per-CVE-pagina" gold voor de secdb (alleen YAML-overzichten per
   // release), maar de Alpine Security Tracker heeft die wél: per CVE toont
   // die pagina de pakketstatus per branch (live geverifieerd 26-11-2026 aan
@@ -1580,7 +1676,7 @@ const DISTRIBUTEUR_TRACKERS = [
   ["Alpine", (id) => `https://security.alpinelinux.org/vuln/${id}`],
 ];
 
-// Extra distributeurlinks uit de NVD-referenties zelf (optie 4):
+// Extra distributeurlinks uit de NVD-referenties zelf:
 // distributeurs buiten de vaste set die een per-CVE-URL met het eigen
 // nummer in de referenties van dít CVE hebben, verdienen een extra
 // vermelding — zo'n referentie bestaat immers alleen als de distributeur
@@ -1683,10 +1779,11 @@ function clearCveCache() {
 
 // Welke CVE's de facto het netwerk opgaan: cachede hits vallen buiten de
 // set en komen direct uit fetchCve terug. Het veld 'count' is het aantal
-// netwerkophaalacties en bepaalt de stapgrootte (zie nvdStapMs). Tot vóór
-// de bundeling waren de waarden tevens vertraging-indexen (0, 1, 2, ...);
-// sinds de chunkvertraging de chunkindex gebruikt, is die index een
-// overblijfsel en is een Set toereikend (verbeterpunt 3).
+// nummers dat het netwerk opgaat; de aanroeper deelt dat door
+// NVD_BATCH_MAX om het aantal VERZOEKEN te bepalen, en dat aantal bepaalt de
+// stapgrootte (zie nvdStapMs). Tot vóór de bundeling waren de waarden tevens
+// vertraging-indexen (0, 1, 2, ...); sinds de chunkvertraging de chunkindex
+// gebruikt, is die index een overblijfsel en is een Set toereikend.
 function netIndexen(ids, useCache) {
   const net = new Set();
   for (const id of ids) {
@@ -1705,29 +1802,55 @@ function netIndexen(ids, useCache) {
 // Program, EPSS en KEV laten hun regel weg zoals bij elke andere uitval.
 const FETCH_TIMEOUT_MS = 30000;
 
+// Timeoutsignaal voor fetchJson. Waar de omgeving het kent (Chrome 116+,
+// Firefox 124+, Safari 17.4+, Node 20+) breekt AbortSignal.timeout het
+// verzoek zelf af, zodat een hangende verbinding geen open socket en geen
+// lopende request achterlaat. Kent de omgeving het niet (oudere browser, de
+// vm-sandbox van de suite), dan valt fetchJson terug op de oude
+// wedloop-timer: dezelfde harde grens, maar zonder annulering.
+function timeoutSignaal(ms) {
+  if (!ms || typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") return null;
+  try { return AbortSignal.timeout(ms); } catch { return null; }
+}
+
 // Met beperkte retry/backoff: de NVD-API geeft bij drukte regelmatig 429/503.
 // Optioneel signal: een afgebroken verzoek (AbortError) is een bewuste keus
 // van de app zelf, geen netwerkstoring — daarop wordt niet opnieuw geprobeerd.
 async function fetchJson(url, { tries = 3, baseDelay = 1200, headers = {}, signal, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  const maakTimeoutFout = () => Object.assign(
+    new Error(`geen respons binnen ${Math.round(timeoutMs / 1000)} s (timeout)`),
+    { noRetry: true }
+  );
   let lastErr;
   for (let i = 0; i < tries; i++) {
     let timer = null;
+    const tijdSignaal = timeoutSignaal(timeoutMs);
     try {
-      // Wedloop tussen de fetch en een wekker: bij een hangende verbinding
-      // wint de wekker en gaat de beurt door naar de normale uitvalafhandeling.
-      // De onderliggende request wordt niet geannuleerd (daarvoor zou dit
-      // signaal met dat van de aanroeper gecombineerd moeten worden); de app
-      // wacht er in ieder geval niet meer op. Zonder timeoutMs gedraagt de
-      // functie zich exact als voorheen.
-      const res = await new Promise((resolve, reject) => {
-        if (timeoutMs) {
-          timer = setTimeout(() => reject(Object.assign(
-            new Error(`geen respons binnen ${Math.round(timeoutMs / 1000)} s (timeout)`),
-            { noRetry: true }
-          )), timeoutMs);
-        }
-        fetch(url, { headers, signal }).then(resolve, reject);
-      });
+      // Eerst het annulerende pad: het timeoutsignaal gaat mee met het
+      // verzoek (gecombineerd met het signaal van de aanroeper, zodat een
+      // nieuwe generatie én de harde grens allebei werken). Kan de omgeving
+      // een aanroepersignaal niet combineren (AbortSignal.any ontbreekt),
+      // dan wint het signaal van de aanroeper en blijft de oude wedloop
+      // staan: een afbreekbare achtergrondrun mag niet stilzwijgend
+      // onafbreekbaar worden. Zonder AbortSignal.timeout geldt de wedloop
+      // altijd.
+      let res;
+      // Let op: typeof beschermt alleen tegen een ongedeclareerde variabele,
+      // niet tegen een property daarvan. Zonder de eerste helft werpt
+      // typeof AbortSignal.any een ReferenceError zodra AbortSignal zelf
+      // ontbreekt (oudere browser, vm-sandbox van de suite).
+      const kanCombineren = !signal
+        || (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function");
+      if (tijdSignaal && kanCombineren) {
+        res = await fetch(url, { headers, signal: signal ? AbortSignal.any([signal, tijdSignaal]) : tijdSignaal });
+      } else {
+        res = await new Promise((resolve, reject) => {
+          if (timeoutMs) {
+            timer = setTimeout(() => reject(maakTimeoutFout()), timeoutMs);
+          }
+          fetch(url, { headers, signal }).then(resolve, reject);
+        });
+      }
       // 429: het NVD-venster van 30 s is binnen de retry-vertragingen niet
       // geleegd, dus doelloos opnieuw proberen overslaan en direct een
       // heldere melding geven (API-sleutel lost het op).
@@ -1747,6 +1870,18 @@ async function fetchJson(url, { tries = 3, baseDelay = 1200, headers = {}, signa
       return await res.json();
     } catch (e) {
       lastErr = e;
+      // Een afgebroken verzoek is twee dingen: het eigen timeoutsignaal (de
+      // harde grens, geen netwerkstoring, dus niet opnieuw proberen) of het
+      // signaal van de aanroeper (bewuste keuze van de app). Het eerste is
+      // aan de orde zodra het timeoutsignaal afging en de aanroeper niet.
+      if (tijdSignaal && tijdSignaal.aborted && !(signal && signal.aborted)) throw maakTimeoutFout();
+      // AbortSignal.timeout breekt af met een DOMException "TimeoutError" en
+      // geeft daarmee dezelfde harde grens aan; alleen de melding zou dan de
+      // Engelse tekst van de DOMException zijn. Daarom de eigen timeoutfout
+      // (met de Nederlandse melding) in plaats van de ruwe fout.
+      if (e.name === "TimeoutError") throw maakTimeoutFout();
+      // Een afbreking door de aanroeper (AbortError) is een bewuste keus van de
+      // app, geen netwerkstoring: geen retry.
       if (e.noRetry || e.name === "AbortError") throw e;
       if (i < tries - 1) await new Promise((r) => setTimeout(r, baseDelay * (i + 1)));
     } finally {
@@ -1917,7 +2052,7 @@ function stroomRegelTekst() {
   return stroomUrlToegestaan(rauw) ? `![Stroomschema](${rauw})` : "";
 }
 
-// Zichtbare weigering (evaluatieronde punt 5): een geweigerd URL-schema liet
+// Zichtbare weigering: een geweigerd URL-schema liet
 // de beeldregel woordloos vallen, waarna "waar is mijn plaatje?" de enige
 // feedback was. Deze helper is de boodschap: wél invoer, maar géén
 // beeldregel opgeleverd, dan is er geweigerd en noemt de melding het schema
@@ -2146,8 +2281,29 @@ ${disclaimerBlock}
 
 // ---------- Tiny markdown renderer (preview) ----------
 
+// URL-schema voor koppelingen in de preview: alleen http(s), mailto, een
+// relatieve verwijzing of een anker. De advisorytekst is deels
+// gebruikersinvoer (beschrijvingen zijn bewerkbaar, referenties komen uit NVD)
+// en `[tekst](javascript:...)` zou anders als href in de preview belanden.
+// Sinds de CSP in index.html blokkeert script-src zulke URI's al (geen
+// 'unsafe-inline'), maar twee sloten op één deur is hier goedkoop: een
+// geweigerde koppeling wordt kale tekst in plaats van een link.
+function hrefToegestaan(url) {
+  const s = String(url || "").trim();
+  if (!s) return false;
+  if (s.startsWith("#") || s.startsWith("/") || s.startsWith("./")) return true;
+  const m = s.match(/^([A-Za-z][A-Za-z0-9+.-]*:)/);
+  if (!m) return true; // geen schema: relatief
+  const schema = m[1].toLowerCase();
+  return schema === "http:" || schema === "https:" || schema === "mailto:";
+}
+
 function mdToHtml(md) {
-  const esc = escHtml; // gedeelde helper (fix 6): geen tweede escape-variant
+  const esc = escHtml; // gedeelde helper: geen tweede escape-variant
+  // Koppeling of (bij een geweigerd schema) alleen de linktekst.
+  const koppel = (tekst, url) => (hrefToegestaan(url)
+    ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${tekst}</a>`
+    : tekst);
   const inline = (s) => s
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -2155,21 +2311,21 @@ function mdToHtml(md) {
     // Afbeelding vóór de koppeling: ![alt](url) deelt de syntaxis met
     // [tekst](url). De HTML-escaping (esc draait vóór inline) garandeert
     // dat de src hier geen quotes bevat die uit het src-attribuut breken.
-    // Afbeeldingen laden lazy (fix 6: geen blokkerende fetch tijdens de
+    // Afbeeldingen laden lazy (geen blokkerende fetch tijdens de
     // herbouw) en zenden geen referrer naar externe plaatjesservers. De
     // printdialoog en de raster-PDF werken op dezelfde HTML; beide laden de
     // plaatjes zelf (print-rendering en html2canvas' eigen imagelader), dus
     // de lazy-attributen kosten hun niets.
     .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" loading="lazy" referrerpolicy="no-referrer">')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/&lt;(https?:\/\/[^&\s>]+)&gt;/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (mm, tekst, url) => koppel(tekst, url))
+    .replace(/&lt;(https?:\/\/[^&\s>]+)&gt;/g, (mm, url) => koppel(url, url))
     // Autolink. De afsluitende punt, komma of sluitende haak van een zin hoort
     // bij de omtrek en niet bij de URL: "Zie https://x.nl/a." linkte de punt
     // mee in de href. De URL-groep is daarom lui (zo kort mogelijk) en een
     // lookahead dwingt af dat hij op een echte woordgrens stopt; de
     // punctuatiegroep valt daarna buiten de ankertag (groep $3).
     .replace(/(^|[\s(])(https?:\/\/[^\s<)"]+?)([.,;:!?)]*)(?=$|[\s(])/g,
-      '$1<a href="$2" target="_blank" rel="noopener">$2</a>$3')
+      (mm, voor, url, leesteken) => `${voor}${koppel(url, url)}${leesteken}`)
     .replace(/&lt;br\s*\/?&gt;/g, "<br>");
 
   const lines = esc(md).split("\n");
@@ -2244,7 +2400,7 @@ function refreshOutput() {
     previewEl.innerHTML = mdToHtml(lastMarkdown);
     rawEl.value = lastMarkdown;
   }
-  toonStroomStatus(); // geweigerd stroomschema-schema meldt zich direct (eval. punt 5)
+  toonStroomStatus(); // geweigerd stroomschema-schema meldt zich direct
   saveState();
 }
 
@@ -2322,14 +2478,28 @@ function historyRead() {
 function historyPush() {
   if (!advisories.length || !lastMarkdown) return;
   const list = historyRead();
-  if (list.length && list[0].markdown === lastMarkdown) return; // geen dubbele regels
+  // Dedup over de HELE lijst, niet alleen de bovenste regel: een ouder item
+  // herstellen en opnieuw opslaan gaf eerst een duplicaat bovenaan. Het
+  // gevonden item wordt verplaatst in plaats van verdubbeld, zodat de lijst
+  // één regel per unieke tekst houdt en de volgorde de laatste bewerking
+  // volgt.
+  const bestaand = list.findIndex((e) => e.markdown === lastMarkdown);
+  if (bestaand === 0) return; // staat al bovenaan: niets te doen
+  if (bestaand > 0) list.splice(bestaand, 1);
   const ids = advisories.map((c) => c.id).filter(Boolean);
   const ts = new Date().toISOString();
+  // Unieke sleutel: twee pushes binnen dezelfde milliseconde (twee snelle
+  // klikken, of een test die synchroon pusht) leverden dezelfde key op.
+  // historyRestore vond dan de eerste treffer in plaats van de bedoelde
+  // regel, en historyDelete wiste beide regels in één keer. De tijdstempel
+  // blijft de basis; alleen bij een botsing komt er een volgnummer achter.
+  let key = ts;
+  for (let n = 2; list.some((e) => e.key === key); n++) key = `${ts}#${n}`;
   const label = new Intl.DateTimeFormat("nl-NL", {
     day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam",
   }).format(new Date(ts));
   list.unshift({
-    key: `${ts}`,
+    key,
     label,
     ref: refInput.value.trim() || "",
     cves: ids,
@@ -2377,6 +2547,9 @@ function renderHistory() {
   historySelect.disabled = !list.length;
   if (histDelBtn) histDelBtn.disabled = !historySelect.value;
   if (histClearBtn) histClearBtn.disabled = !list.length;
+  // De vergelijkingsknop heeft een geschiedenisregel nodig, maar geen
+  // selectie: zonder keuze pakt renderDiff de nieuwste regel die afwijkt.
+  if (diffBtn) diffBtn.disabled = !list.length;
   // Het labelveld toont de naam van de geselecteerde regel (bewaarbaar met
   // Enter of blur); zonder selectie staat het leeg — een ingetypte naam bij
   // geen geselecteerde regel is een halve toestand die je beter niet laat
@@ -2435,8 +2608,12 @@ function historyRename(key, naam) {
   const schone = String(naam || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (schone) e.naam = schone;
   else delete e.naam; // lege invoer = terug naar alleen de tijdstempel
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); }
-  catch { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 3))); } catch { /* opgegeven */ } }
+  // Zelfde opslagvorm als historyPush en saveState: de _cached-vlag hoort
+  // niet in de browseropslag (hij zegt alleen iets tijdens de lopende
+  // generatiebeurt), en zonder deze replacer sloop hij er via een hernoeming
+  // alsnog in.
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list, jsonZonderCacheVlag)); }
+  catch { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 3), jsonZonderCacheVlag)); } catch { /* opgegeven */ } }
   renderHistory();
   return schone; // "" betekent: naamloos gemaakt
 }
@@ -2444,14 +2621,220 @@ function historyRename(key, naam) {
 // Eén item wissen ("Wis item") of de hele lijst legen ("Wis alles").
 function historyDelete(key) {
   const list = historyRead().filter((e) => e.key !== key);
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); }
-  catch { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 3))); } catch { /* opgegeven */ } }
+  // Zelfde opslagvorm als historyPush en saveState; zie historyRename.
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list, jsonZonderCacheVlag)); }
+  catch { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, 3), jsonZonderCacheVlag)); } catch { /* opgegeven */ } }
   renderHistory();
 }
 
 function historyClearAll() {
   try { localStorage.removeItem(HISTORY_KEY); } catch { /* al leeg */ }
   renderHistory();
+}
+
+// ---------- Verschil met een eerdere versie (herissue) ----------
+// De geschiedenis bewaart per regel de volledige markdown, dus een diff is
+// een vergelijking van twee strings. LCS op regelniveau: dat geeft een
+// uitgelijnd resultaat (een gewijzigde regel komt als weg+bij naast elkaar
+// te staan in plaats van als losse blokken), en bij een advisory van
+// honderden regels is de tabel klein genoeg om synchroon te bouwen. Boven de
+// 600 regels per kant valt de functie terug op een regelvergelijking zonder
+// uitlijning: het resultaat blijft bruikbaar, alleen niet meer uitgelijnd.
+const DIFF_MAX_REGELS = 600;
+
+function regelDiff(oudTekst, nieuwTekst) {
+  const a = String(oudTekst || "").split("\n");
+  const b = String(nieuwTekst || "").split("\n");
+  const uit = [];
+  if (a.length > DIFF_MAX_REGELS || b.length > DIFF_MAX_REGELS) {
+    const oud = new Map();
+    for (const r of a) oud.set(r, (oud.get(r) || 0) + 1);
+    for (const r of b) {
+      if (oud.get(r)) { oud.set(r, oud.get(r) - 1); uit.push({ type: "gelijk", tekst: r }); }
+      else uit.push({ type: "bij", tekst: r });
+    }
+    for (const r of a) if (oud.get(r)) { oud.set(r, oud.get(r) - 1); uit.push({ type: "weg", tekst: r }); }
+    return uit;
+  }
+  const n = a.length;
+  const m = b.length;
+  const t = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { uit.push({ type: "gelijk", tekst: a[i] }); i++; j++; }
+    else if (t[i + 1][j] >= t[i][j + 1]) { uit.push({ type: "weg", tekst: a[i] }); i++; }
+    else { uit.push({ type: "bij", tekst: b[j] }); j++; }
+  }
+  while (i < n) uit.push({ type: "weg", tekst: a[i++] });
+  while (j < m) uit.push({ type: "bij", tekst: b[j++] });
+  return uit;
+}
+
+// Welke regel is het vergelijkingspunt? De geselecteerde geschiedenisregel,
+// of anders de nieuwste regel die van de tekst op het scherm afwijkt. Zo
+// werkt de knop ook zonder eerst iets te selecteren, en pakt hij bij een
+// verse generatie automatisch de vorige versie.
+function diffDoel() {
+  const list = historyRead();
+  if (!list.length) return null;
+  const gekozen = list.find((e) => e.key === historySelect.value);
+  if (gekozen) return gekozen;
+  return list.find((e) => e.markdown !== lastMarkdown) || list[0];
+}
+
+function renderDiff() {
+  if (!diffPanel) return;
+  const doel = diffDoel();
+  if (!doel) {
+    diffPanel.innerHTML = "";
+    diffPanel.classList.add("hidden");
+    statusT("diff.geen", null, true);
+    return;
+  }
+  const regels = regelDiff(doel.markdown, lastMarkdown);
+  const weg = regels.filter((r) => r.type === "weg").length;
+  const bij = regels.filter((r) => r.type === "bij").length;
+  if (!weg && !bij) {
+    diffPanel.innerHTML = `<div class="diff-kop">${escHtml(T("diff.gelijk"))}</div>`;
+    diffPanel.classList.remove("hidden");
+    setStatus(T("diff.gelijk"));
+    return;
+  }
+  // Context: twee gelijke regels rond elk verschil, langere reeksen gelijke
+  // regels worden samengevat. Zonder die inkorting is een diff van twee
+  // lange advisory's vooral een lange lijst onveranderde tekst.
+  const CTX = 2;
+  const delen = [];
+  let vorig = -10;
+  regels.forEach((r, idx) => {
+    if (r.type === "gelijk") {
+      const dichtbij = regels.slice(Math.max(0, idx - CTX), idx).some((x) => x.type !== "gelijk")
+        || regels.slice(idx + 1, idx + 1 + CTX).some((x) => x.type !== "gelijk");
+      if (!dichtbij) return;
+      if (idx - vorig > 1) delen.push(`<div class="diff-gat">\u2026</div>`);
+      vorig = idx;
+      delen.push(`<div class="diff-regel"> ${escHtml(r.tekst)}</div>`);
+      return;
+    }
+    if (idx - vorig > 1) delen.push(`<div class="diff-gat">\u2026</div>`);
+    vorig = idx;
+    const teken = r.type === "weg" ? "\u2212" : "+";
+    delen.push(`<div class="diff-regel ${r.type}">${teken} ${escHtml(r.tekst)}</div>`);
+  });
+  const kop = T("diff.kop", { label: doel.naam || doel.label, weg, bij });
+  diffPanel.innerHTML = `<div class="diff-kop">${escHtml(kop)}</div>${delen.join("")}`;
+  diffPanel.classList.remove("hidden");
+  setStatus(T("diff.klaar", { weg, bij }));
+}
+
+// ---------- Controle vóór verzenden ----------
+// Legt de brief naast de gegevens: klopt de versie die in de brief staat met
+// het versieveld, staat elk opgehaald nummer erin, en beweert de brief niets
+// over misbruik of patches wat de bron niet zegt (of omgekeerd). De merkers
+// staan in BRIEF_TEKSTEN, want de brief heeft een eigen taalkeuze: een
+// Engelse interface met een Nederlandse brief moet Nederlandse fragmenten
+// zoeken. De functie is puur (geen DOM-schrijfacties) zodat de tests hem
+// los kunnen aanroepen.
+function controleerAdvisory() {
+  const fouten = [];
+  const waars = [];
+  const md = lastMarkdown || "";
+  const ref = refInput.value.trim();
+  const versie = versieInput.value.trim() || "1.0";
+  const mVersie = md.match(/(?:Versie|Version):\s*([^\s\u2014-]+)/);
+  if (mVersie && mVersie[1] !== versie) {
+    fouten.push(T("controle.versie", { brief: mVersie[1], veld: versie }));
+  }
+  if (ref && !md.includes(ref)) fouten.push(T("controle.ref", { ref }));
+  // CVE-dekking: wat is opgehaald tegenover wat er in de tekst staat. De
+  // nummers uit de distributeurtrackers en de referenties tellen mee: die
+  // staan in dezelfde tekst, dus een nummer dat daar wel en in de kop niet
+  // voorkomt is nog steeds gedekt.
+  const opgehaald = advisories.filter((c) => c && c.id).map((c) => c.id);
+  // Ruimer dan parseCveList: die eist vier cijfergroepen, en juist een half
+  // of verhaspeld nummer in de brief wil je hier zien. Een nummer dat de
+  // parser afkeurt, is voor deze controle een nummer dat niet is opgehaald.
+  const inBrief = new Set((md.match(/CVE-\d{4}-\d+/gi) || []).map((s) => s.toUpperCase()));
+  const ontbreekt = opgehaald.filter((id) => !inBrief.has(id));
+  const extra = [...inBrief].filter((id) => !opgehaald.includes(id));
+  if (ontbreekt.length) fouten.push(T("controle.cve-ontbreekt", { lijst: ontbreekt.join(", ") }));
+  if (extra.length) waars.push(T("controle.cve-extra", { lijst: extra.join(", ") }));
+  // Misbruikclaim: per CVE met actief misbruik moet de brief dat zeggen. De
+  // merkers komen uit het briefwoordenboek; de geruststellende merker is
+  // bewust geen deelstring van de actieve ("Er is geen" tegenover "Er is").
+  const merkerActief = B("controle.merker-kev-actief");
+  const merkerGeen = B("controle.merker-kev-geen");
+  const actief = advisories.filter((c) => !c._fetchFailed && kevInfo(c)?.actief).map((c) => c.id);
+  if (actief.length && !md.includes(merkerActief)) {
+    fouten.push(T("controle.kev-actief", { lijst: actief.join(", ") }));
+  }
+  const heeftKevInfo = advisories.some((c) => !c._fetchFailed && kevInfo(c) !== null);
+  if (heeftKevInfo && !md.includes(merkerActief) && !md.includes(merkerGeen)) {
+    waars.push(T("controle.kev-geen"));
+  }
+  // Patchregel: een bekende patchversie hoort in de brief te staan.
+  const metPatch = advisories.filter((c) => !c._fetchFailed && fixedVersion(c)).map((c) => c.id);
+  if (metPatch.length && !md.includes(B("controle.merker-patch"))) {
+    fouten.push(T("controle.patch", { lijst: metPatch.join(", ") }));
+  }
+  // EPSS: een beschikbare score hoort in de brief te staan.
+  const metEpss = advisories.filter((c) => !c._fetchFailed && epssInfo(c)).map((c) => c.id);
+  if (metEpss.length && !md.includes(B("controle.merker-epss"))) {
+    waars.push(T("controle.epss"));
+  }
+  if (!impactInput.value.trim()) waars.push(T("controle.impact"));
+  if (!handelInput.value.trim()) waars.push(T("controle.handel"));
+  const stroom = stroomWaarschuwing();
+  if (stroom) waars.push(T("controle.stroom", { melding: stroom }));
+  return { fouten, waars };
+}
+
+function renderControle() {
+  if (!controlePanel) return;
+  const { fouten, waars } = controleerAdvisory();
+  const regels = [];
+  for (const f of fouten) regels.push(`<div class="controle-regel fout"><b>${escHtml(T("controle.fout"))}</b> ${escHtml(f)}</div>`);
+  for (const w of waars) regels.push(`<div class="controle-regel waarschuwing"><b>${escHtml(T("controle.waarschuwing"))}</b> ${escHtml(w)}</div>`);
+  if (!regels.length) regels.push(`<div class="controle-regel ok">${escHtml(T("controle.ok"))}</div>`);
+  const kop = T("controle.kop", { fout: fouten.length, waars: waars.length });
+  controlePanel.innerHTML = `<div class="diff-kop">${escHtml(kop)}</div>${regels.join("")}`;
+  controlePanel.classList.remove("hidden");
+  if (fouten.length) statusT("controle.klaar-fout", { fout: fouten.length, waars: waars.length }, true);
+  else statusT("controle.klaar", { waars: waars.length });
+}
+
+// ---------- KEV/EPSS verversen zonder opnieuw op te halen ----------
+// KEV-status en EPSS-scores veranderen dagelijks, de CVE-gegevens zelf
+// nauwelijks. Deze knop haalt daarom alleen de twee verrijkingen opnieuw op:
+// de KEV-feed en de EPSS-cache worden geleegd (anders zou de sessiecache de
+// oude waarden teruggeven), de CVE's zelf blijven staan. Daarna worden de
+// kaarten en de brief herbouwd, zodat een nieuwe KEV-opname direct in de
+// tekst staat. Het aantal gewijzigde statussen wordt gemeld: dat is precies
+// wat een herissue rechtvaardigt.
+async function verversKevEpss() {
+  if (!advisories.length) {
+    statusT("ververs.geen", null, true);
+    return;
+  }
+  statusT("ververs.bezig");
+  const voor = new Map(advisories.map((c) => [c.id, JSON.stringify(kevInfo(c) || null)]));
+  kevMap = null;
+  kevFailed = false;
+  kevFailedAt = 0;
+  try { sessionStorage.removeItem(KEV_CACHE_KEY); } catch { /* opslag kan ontbreken */ }
+  clearEpssCache();
+  const open = advisories.filter((c) => !c._fetchFailed);
+  await Promise.all([loadKev(), laadEpss(open.map((c) => c.id))]);
+  renderCveCards();
+  refreshOutput();
+  const veranderd = advisories.filter((c) => voor.get(c.id) !== JSON.stringify(kevInfo(c) || null)).length;
+  statusT("ververs.klaar", { n: open.length, veranderd });
 }
 
 // ---------- Staatsherstel: laatste resultaat bewaren voor na herladen ----------
@@ -2516,7 +2899,7 @@ function renderCveCards() {
       const card = document.createElement("div");
       card.className = "cve-card";
       card.innerHTML = `
-        <h3>${c.id} <span class="badge unknown">${T("kaart.geen-gegevens")}</span></h3>
+        <h3>${escHtml(c.id)} <span class="badge unknown">${T("kaart.geen-gegevens")}</span></h3>
         <div class="warn">${T("kaart.mislukt")}</div>`;
       cveCards.appendChild(card);
       continue;
@@ -2543,7 +2926,7 @@ function renderCveCards() {
     let kevBadge = `<span class="badge unknown">${T("kaart.kev-onbekend")}</span>`;
     if (info) {
       kevBadge = info.actief
-        ? `<span class="badge critical">${T("kaart.kev-actief")}${info.sinds ? ` ${T("kaart.sinds")} ${nlDate(info.sinds) || info.sinds}` : ""}</span>`
+        ? `<span class="badge critical">${T("kaart.kev-actief")}${info.sinds ? ` ${T("kaart.sinds")} ${kaartDatum(info.sinds) || info.sinds}` : ""}</span>`
         : info.poc
           ? `<span class="badge medium">${T("kaart.poc")}</span>`
           : `<span class="badge low">${T("kaart.kev-geen")}</span>`;
@@ -2560,12 +2943,12 @@ function renderCveCards() {
     const card = document.createElement("div");
     card.className = "cve-card";
     card.innerHTML = `
-      <h3>${c.id} <span class="badge ${m.badge}">${s.severity}${s.score != null ? " " + s.score : ""}</span>
-        <span class="badge unknown">${c._source || "NVD"}</span>${kevBadge}${ssvcBadge}${epssBadge}${status ? ` <span class="badge medium">${status.label}</span>` : ""}</h3>
-      <textarea class="desc-edit" rows="3" spellcheck="false" aria-label="${T("kaart.desc-label", { id: c.id })}" title="${T("kaart.desc-title")}">${escHtml(bestDescription(c))}</textarea>
+      <h3>${escHtml(c.id)} <span class="badge ${m.badge}">${ernstLabel(s.severity)}${s.score != null ? " " + s.score : ""}</span>
+        <span class="badge unknown">${escHtml(c._source || "NVD")}</span>${kevBadge}${ssvcBadge}${epssBadge}${status ? ` <span class="badge medium">${status.label}</span>` : ""}</h3>
+      <textarea class="desc-edit" rows="3" spellcheck="false" aria-label="${escHtml(T("kaart.desc-label", { id: c.id }))}" title="${escHtml(T("kaart.desc-title"))}">${escHtml(bestDescription(c))}</textarea>
       <div class="cvss-boxes">${cvssBox("CVSS v4.0", v4)}${cvssBox("CVSS v3.1", v31)}${older ? cvssBox("CVSS " + older.version, older) : ""}</div>
       <div class="meta-grid">
-        <div><b>${T("kaart.publicatie")}</b> ${c.published ? new Date(c.published).toLocaleDateString("nl-NL") : "?"}</div>
+        <div><b>${T("kaart.publicatie")}</b> ${c.published ? kaartDatum(c.published) || "?" : "?"}</div>
         <div><b>CWE:</b> ${cwes.join(", ") || "?"}</div>
       </div>
       <div class="meta-grid"><div><b>${T("kaart.producten")}</b> ${products.map(escHtml).join(", ") || T("kaart.geen-producten")}</div></div>
@@ -2582,7 +2965,7 @@ function renderCveCards() {
 
 // ---------- Main flow ----------
 
-// Retry-knop na uitval (optie 7): na een beurt met ten minste één zachte
+// Retry-knop na uitval: na een beurt met ten minste één zachte
 // uitval (mislukte CVE-nummers, KEV- of EPSS-uitval, geweigerd stroomschema)
 // verschijnt de knop onder de statusbalk. Hij draait een volledige nieuwe
 // generatie: geslaagde nummers komen uit de CVE-cache van een uur, dus alleen
@@ -2601,7 +2984,7 @@ function toonRetryKnop(toon) {
   retryBtn.classList[toon ? "remove" : "add"]("hidden");
 }
 
-// Taalkeuze (optie 2): bij een andere voorkeur moeten de kaarten mee — hun
+// Taalkeuze: bij een andere voorkeur moeten de kaarten mee — hun
 // beschrijvingsteksten zijn bij het renderen met de vorige taal ingevuld.
 // Opslaan en advisory-herbouw doet het veldgeheugen al (taal-select staat in
 // MEMORIZED_FIELDS: change → saveField + queueRefresh); dit is alleen de
@@ -2612,7 +2995,7 @@ if (taalSelect) {
   });
 }
 
-// Interface-taal (optie 2, volledig): statieveel, kaarten, geschiedenis en
+// Interface-taal: statieveel, kaarten, geschiedenis en
 // de statusregel gaan direct mee naar de nieuwe taal. Het veld onthouden
 // doet het veldgeheugen al (ui-taal staat in MEMORIZED_FIELDS).
 if (uiTaalSelect) {
@@ -2675,8 +3058,8 @@ async function generate() {
     statusT("gen.onverwacht", { reden: e.message }, true);
     toonRetryKnop(true); // ook een onverwachte fout mag met één klik opnieuw
   } finally {
-    // Punt 4 schone run, uitgebreid door fix 2: álle vijf knoppen die
-    // generate() hierboven uitschakelt worden altíjd weer bedienbaar — bij
+    // Alle vijf knoppen die
+    // generate() hierboven uitschakelt worden altijd weer bedienbaar — bij
     // succes, bij een onverwachte fout (bijv. een renderingbug) én bij de
     // vroegtijdige return bij een volledige ophaalmislukking. Daarvoor
     // herstelde deze finally alleen de genereerknop en de andere vier zich
@@ -2709,7 +3092,19 @@ async function generateUitvoeren(ids, genegeerd) {
   // Van set naar array: het chunkplafond en de chunkvertraging lopen de
   // nummers per index af.
   const netIds = [...netIdSet];
-  const stap = nvdStapMs(netIds.length, !!apiKeyInput.value.trim());
+  // Chunks eerst, dan de stap: de NVD-limiet geldt per verzoek en één chunk
+  // is één verzoek (zie nvdStapMs).
+  const chunks = [];
+  for (let i = 0; i < netIds.length; i += NVD_BATCH_MAX) chunks.push(netIds.slice(i, i + NVD_BATCH_MAX));
+  const stap = nvdStapMs(chunks.length, !!apiKeyInput.value.trim());
+  // Terugval na een mislukte bundelcall: de nummers van die chunk gaan één
+  // voor één opnieuw het netwerk op. Zonder deze teller startten ze allemaal
+  // tegelijk (tot twintig parallelle NVD-verzoeken), en zonder sleutel geeft
+  // NVD daar 429 op — waarna de CVE Program-backstop ze stilzwijgend van
+  // mindere gegevens voorzag en die uitkomst ook nog een uur gecachet werd.
+  // De teller spreidt ze met dezelfde stap als de chunks.
+  let terugvalTeller = 0;
+  const wachtVoorTerugval = () => new Promise((r) => setTimeout(r, (terugvalTeller++) * stap));
   // Echte voortgang: één startmelding (met de cache-verdeling) en daarna een
   // update per VOLTOOIDE ophaalactie. De meldingen hiervoor stonden vóór de
   // eerste await in de map-callback: die draaiden allemaal synchroon op t=0,
@@ -2729,21 +3124,19 @@ async function generateUitvoeren(ids, genegeerd) {
   // niet teruggeeft — bijvoorbeeld een pas gemeld nummer dat NVD nog niet
   // kent — en een compleet mislukte bundelcall, krijgt de oude route-per-CVE
   // inclusief de CVE-Program-backstop; cachede nummers doen niet mee.
-  const chunks = [];
-  for (let i = 0; i < netIds.length; i += NVD_BATCH_MAX) chunks.push(netIds.slice(i, i + NVD_BATCH_MAX));
   const chunkBelofte = chunks.map((chunk, k) => {
     const p = (async () => {
       if (k > 0) await new Promise((r) => setTimeout(r, k * stap));
-      return await fetchNvdBatch(chunk);
+      return { kaart: await fetchNvdBatch(chunk), mislukt: false };
     })().catch((e) => {
-      // Verbeterpunt 4: een mislukte bundelcall valt terug op de route per
+      // Een mislukte bundelcall valt terug op de route per
       // nummer, maar liet daarvoor geen spoor na — in het veld was het
       // onderscheid tussen "NVD kende dit nummer niet" en "de hele bundel
       // faalde" dan raden. Eén console.warn per chunk, met het app-prefix
       // uit de andere foutpaden en de reden erbij (de route-per-nummer
       // meldt zijn uitval zelf al via de statusbalk).
       console.warn(`Advisory Writer: gebundelde NVD-call mislukt (${e.message}); de nummers van deze chunk worden per stuk opgehaald`);
-      return new Map();
+      return { kaart: new Map(), mislukt: true };
     });
     return p;
   });
@@ -2753,13 +3146,18 @@ async function generateUitvoeren(ids, genegeerd) {
     try {
       const k = chunkVanId.get(id);
       if (k === undefined) return await fetchCve(id); // cache-hit: direct teruggeven
-      const cve = (await chunkBelofte[k]).get(id);
+      const { kaart, mislukt } = await chunkBelofte[k];
+      const cve = kaart.get(id);
       if (cve) {
         cve._source = "NVD";
         delete cve._cached;
         cveCacheSet(id, cve); // volgende beurt is ook per nummer cache-raak
         return cve;
       }
+      // Alleen bij een mislukte bundel pacen: een nummer dat de bundel wél
+      // beantwoordde maar niet kende (typo, pas gemeld) is één verzoek en
+      // hoeft niet te wachten.
+      if (mislukt) await wachtVoorTerugval();
       return await fetchCve(id); // ontbreekt in de bundel: route-per-nummer
     } finally {
       voltooid += 1;
@@ -2792,7 +3190,7 @@ async function generateUitvoeren(ids, genegeerd) {
   // EPSS (exploitkans): één gebundeld verzoek voor alle wél opgehaalde
   // CVE's; de 24-u-cache maakt een tweede beurt netwerkloos (zie de
   // EPSS-sectie). Niet-opgehaalde CVE's (stubs) slaan we over.
-  // De twee loaders lopen parallel (fix, verbeterpunt 2): ze zijn onafhankelijk
+  // De twee loaders lopen parallel: ze zijn onafhankelijk
   // (andere API, andere cache, eigen uitvalafhandeling) en voorheen telde
   // de wachttijd van de trage KEV-feed (meerdere MB) bij die van EPSS op.
   // Nu is het einde van de fase het langzaamste van de twee verzoeken in
@@ -2810,7 +3208,7 @@ async function generateUitvoeren(ids, genegeerd) {
   refreshOutput();
   outputPanel.classList.remove("hidden");
 
-  // De knoppen worden hier niet meer hersteld (fix 2): de finally van
+  // De knoppen worden hier niet meer hersteld: de finally van
   // generate() doet dat voor élke uitkomst, en vangt daarmee ook de
   // vroegtijdige return hieronder (volledige ophaalmislukking) op.
   historyPush(); // resultaat bewaren in de geschiedenis (dedup vooraf)
@@ -2822,14 +3220,14 @@ async function generateUitvoeren(ids, genegeerd) {
     ? T("gen.klaar-deel", { ok, cache: cacheDeel, mis: failed.length, lijst: failed.join(", ") })
     : T("gen.klaar", { ok, cache: cacheDeel });
   const epssDeel = epssFailed ? T("gen.epss-uit") : "";
-  // Evaluatieronde punt 5: de afsluitende melding is bij een generatiebeurt
+  // De afsluitende melding is bij een generatiebeurt
   // het tekststuk dat leesbaar achterblijft - refreshOutput erboven toonde
   // de stroomschema-weigering al direct, maar wordt hier overschreven.
   const stroomDeel = stroomWaarschuwing();
   setStatus(`${basis}${epssDeel}` + (genegeerd.length
     ? T("gen.niet-herkend", { lijst: genegeerd.join(", ") })
     : "") + (stroomDeel ? ` ${stroomDeel}` : ""));
-  // Retry-knop (optie 7): alles wat in deze beurt is afgehaakt, is opnieuw
+  // Retry-knop: alles wat in deze beurt is afgehaakt, is opnieuw
   // op te halen: mislukte nummers (niet gecachet), KEV/EPSS (klik heft de
   // cooldown op) en het stroomschema (veld repareren en opnieuw bouwen).
   toonRetryKnop(failed.length > 0 || kevFailed || epssFailed || !!stroomDeel);
@@ -2860,7 +3258,7 @@ copyBtn.addEventListener("click", async () => {
 // pakt die parameter bij het openen op en haalt de gegevens direct op.
 $("#share-btn").addEventListener("click", async () => {
   const ids = parseCveList(cveInput.value);
-  // Deellink-basis (evaluatieronde punt 6): op een bestand-URL (file://,
+  // Deellink-basis: op een bestand-URL (file://,
   // dubbelklikken op index.html) is location.origin het letterlijke "null",
   // waardoor elke gedeelde link met "null/" begon. In dat geval is het eigen
   // adres (zonder oude query of hash) de basis; op http(s) blijft het de
@@ -2881,7 +3279,7 @@ downloadBtn.addEventListener("click", () => {
   const blob = new Blob([lastMarkdown], { type: "text/markdown" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${(refInput.value.trim() || "advisory").replace(/[^\w-]/g, "_")}.md`;
+  a.download = `${bestandsBasis()}.md`;
   a.click();
   URL.revokeObjectURL(a.href);
   historyPush(); // handmatige correcties na het exporteren vastleggen
@@ -2904,6 +3302,39 @@ if (histClearBtn) {
   histClearBtn.addEventListener("click", () => {
     historyClearAll();
     statusT("hist.gewist");
+  });
+}
+
+// Vergelijken met een eerdere versie: de geselecteerde geschiedenisregel is
+// het vergelijkingspunt; zonder selectie pakt renderDiff de nieuwste regel
+// die van de tekst op het scherm afwijkt (bij een verse generatie dus de
+// vorige versie).
+if (diffBtn) {
+  diffBtn.addEventListener("click", () => {
+    renderDiff();
+  });
+}
+
+// Controle vóór verzenden: legt de brief naast de gegevens en toont de
+// bevindingen in een eigen paneel onder de knoppen.
+if (controleBtn) {
+  controleBtn.addEventListener("click", () => {
+    renderControle();
+  });
+}
+
+// KEV/EPSS verversen: alleen de twee verrijkingen opnieuw, de CVE's blijven.
+if (verversBtn) {
+  verversBtn.addEventListener("click", async () => {
+    verversBtn.disabled = true;
+    try {
+      await verversKevEpss();
+    } catch (e) {
+      console.error("Advisory Writer: verversen van KEV/EPSS mislukt", e);
+      statusT("gen.onverwacht", { reden: e.message }, true);
+    } finally {
+      verversBtn.disabled = false;
+    }
   });
 }
 
@@ -2982,6 +3413,17 @@ function pdfRegels(md) {
   return out;
 }
 
+// Basis van de bestandsnaam voor de .md en beide PDF's: het advisorynummer
+// (of "advisory"), opgeschoond, met de versie erachter. Zonder de versie
+// overschreef een herissue 1.1 de 1.0 in de downloadmap, terwijl het
+// versieveld juist voor dat onderscheid bestaat. De standaardversie 1.0
+// blijft eraf: die voegt niets toe en houdt bestaande downloads herkenbaar.
+function bestandsBasis() {
+  const ref = (refInput.value.trim() || "advisory").replace(/[^\w-]/g, "_");
+  const versie = versieInput.value.trim();
+  return versie && versie !== "1.0" ? `${ref}-${versie.replace(/[^\w.-]/g, "_")}` : ref;
+}
+
 // Lopende kop voor beide PDF-routes: advisorynummer of titel, kaal gemaakt
 // (" ' \ < > en newlines breken een CSS-content-string in de printdialoog)
 // en afgekapt op 90 tekens. Die kap is meetkunde, geen smaak: in 8,5 pt is
@@ -2996,7 +3438,7 @@ function pdfKoptekst() {
   return rauw.length > 90 ? `${rauw.slice(0, 90)}\u2026` : rauw;
 }
 
-// Gedeelde plaatjeswacht (fix 1 raster-route): zowel de printdialoog als de
+// Gedeelde plaatjeswacht: zowel de printdialoog als de
 // raster-PDF moeten wachten op afbeeldingen voordat ze aan het werk gaan. De
 // printdialoog omdat een onafgemaakt stroomschemabeeld anders als lege vlek
 // wordt afgedrukt; de raster-route omdat daarin de kopposities worden gemeten
@@ -3089,7 +3531,7 @@ function exportPdfJsPdf() {
     doc.text(koptekst, M.l, 12);
     doc.text(`${i} / ${nPages}`, 105, 290, { align: "center" });
   }
-  doc.save(`${(refInput.value.trim() || "advisory").replace(/[^\w-]/g, "_")}.pdf`);
+  doc.save(`${bestandsBasis()}.pdf`);
 }
 
 // Welke route de PDF-export kiest: "jspdf" (echte download) of "printen"
@@ -3120,7 +3562,7 @@ function exportPdf() {
   exportPdfPrinten();
 }
 
-// --- paged.js in de printdialoog (optie 3) --------------------------------
+// --- paged.js in de printdialoog ------------------------------------------
 // De browserprintdialoog printte het document tot nu toe met de eigen
 // paginering van de browser: margeboxen (paginanummers, lopende kop) werkten
 // daar niet in Firefox, en de papiere uitkomst week per browser iets af. Met
@@ -3144,31 +3586,14 @@ const PAGED_SRI = "sha256-9E41ptUQbYGcNBX9OFkd4E04NDQ8FOUKViuEJX4gRpI=";
 // vastzetten: na deze cap gaat de dialoog open zoals voorheen, kaal.
 const PAGED_WATCHDOG_MS = 4000;
 
-// Het kopje HTML dat de polyfill en het startknopje in het printdocument
-// zet. pdfStartPaged wordt door de parent aangeroepen (na de plaatjeswacht);
-// de onload/onerror-attributen melden het script terug aan de parent via de
-// callbackvensters die exportPdfPrinten op het iframe-window zet.
-const PAGED_HTML =
-  `<script>` +
-  `window.PagedConfig = { auto: false };` +
-  `window.pdfStartPaged = function () {` +
-  `  try {` +
-  `    var p = new window.Paged.Previewer();` +
-  // Na het herpagineren worden de browsermarges op 0 gezet: de polyfill
-  // maakt pagina's van exact 210x297 mm, en de browser mag er bij het
-  // afdrukken geen eigen marges (en dus extra pagina's) omheen zetten.
-  `    p.preview().then(function () {` +
-  `      var s = document.createElement("style");` +
-  `      s.textContent = "@page { margin: 0; }";` +
-  `      document.head.appendChild(s);` +
-  `      window.pdfPagedAf();` +
-  `    }, window.pdfPagedAf);` +
-  `  } catch (e) { window.pdfPagedAf(); }` +
-  `};` +
-  `<\/script>` +
-  `<script async crossorigin="anonymous" src="${PAGED_CDN_URL}" integrity="${PAGED_SRI}"` +
-  ` onload="window.pdfPagedScriptKlaar && window.pdfPagedScriptKlaar()"` +
-  ` onerror="window.pdfPagedScriptMislukt && window.pdfPagedScriptMislukt()"><\/script>`;
+// De polyfill wordt NIET met een inline <script> in het printdocument gezet:
+// sinds de Content-Security-Policy in index.html (script-src zonder
+// 'unsafe-inline') zou zo'n blok stilzwijgend geblokkeerd worden en zou de
+// printroute zonder paged.js doorgaan - een werking die "het doet het nog"
+// zegt terwijl de paginering weg is. Daarom zet de parent (die van dezelfde
+// oorsprong is en het iframe-document gewoon mag aanpassen) PagedConfig en
+// pdfStartPaged zelf en hangt hij het script-element met addEventListener aan
+// het DOM. PAGED_SRI en PAGED_CDN_URL blijven dezelfde gepinde bron.
 
 function exportPdfPrinten() {
   if (!lastMarkdown) return;
@@ -3219,7 +3644,7 @@ function exportPdfPrinten() {
       }
     }, 250); // korte vertraging zodat styling is toegepast
   };
-  // paged-machine (optie 3): de print gaat pas af als ZOWEL de
+  // paged-machine: de print gaat pas af als ZOWEL de
   // plaatjeswacht als het paged-script zich hebben gemeld. Het script kan
   // twee kanten op eerder klaar zijn dan de plaatjes of later; beide
   // volgorde-folden hier samen in pagedProbeer. Een gemeld maar afwezig
@@ -3269,10 +3694,36 @@ function exportPdfPrinten() {
     `<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><title>${docTitle}</title>` +
     `<style>${PRINT_CSS}</style>` +
     `<style>@page { @top-center { content: "${koptekst}"; font-size: 8.5pt; color: #777; } }</style>` +
-    PAGED_HTML + // paged.js-polyfill + startknopje (zie PAGED_HTML hierboven)
     `</head><body>${previewEl.innerHTML}</body></html>`
   );
   doc.close();
+  // Polyfill aanhaken zonder inline script of inline event-attributen (zie de
+  // toelichting bij PAGED_CDN_URL): PagedConfig moet er staan vóór het script
+  // draait (auto:false houdt de paginering tegen tot de plaatjeswacht klaar
+  // is), en de start- en klaar-meldingen lopen via de callbacks hierboven.
+  w.PagedConfig = { auto: false };
+  w.pdfStartPaged = () => {
+    try {
+      const previewer = new w.Paged.Previewer();
+      previewer.preview().then(() => {
+        // Na het herpagineren de browsermarges op 0: de polyfill maakt
+        // pagina's van exact 210x297 mm en de browser mag er bij het
+        // afdrukken geen eigen marges (en dus extra pagina's) omheen zetten.
+        const s = w.document.createElement("style");
+        s.textContent = "@page { margin: 0; }";
+        w.document.head.appendChild(s);
+        w.pdfPagedAf();
+      }, w.pdfPagedAf);
+    } catch { w.pdfPagedAf(); }
+  };
+  const pagedScript = w.document.createElement("script");
+  pagedScript.async = true;
+  pagedScript.setAttribute("crossorigin", "anonymous");
+  pagedScript.setAttribute("integrity", PAGED_SRI);
+  pagedScript.src = PAGED_CDN_URL;
+  pagedScript.addEventListener("load", () => w.pdfPagedScriptKlaar());
+  pagedScript.addEventListener("error", () => w.pdfPagedScriptMislukt());
+  w.document.head.appendChild(pagedScript);
   statusT("pdf.print-geopend");
 }
 
@@ -3314,13 +3765,24 @@ async function exportPdfMetOpmaak() {
     // en heeft geen verticale padding, zodat de offsetTop van de koppen
     // (ten opzichte van de kopie) één-op-één de foto ingaat, vermenigvuldigd
     // met de schaalfactor van html2canvas.
-    const schaal = 2;
+    // Canvashoogte-bewaking: één canvas mag in Chrome niet boven 16.384 px
+    // komen (de praktische grens per canvaszijde; andere browsers zitten
+    // lager of hoger). Boven die grens geeft html2canvas geen fout maar een
+    // lege of afgekapte foto, en dan was de PDF stilzwijgend onvolledig -
+    // precies bij een lange advisory, als er veel op het spel staat. Twee
+    // stappen: eerst de schaal verlagen als de gemeten previewhoogte dat
+    // toelaat (kwaliteitsverlies boven een harde fout), en na het tekenen
+    // alsnog terugvallen op de printdialoog als de foto zelf te groot
+    // blijkt — de meting kan ontbreken (geen layout, zoals in de tests) of
+    // afwijken van wat html2canvas rekent.
+    const MAX_CANVAS_PX = 16000; // marge onder de 16.384-grens van Chrome
+    let schaal = 2;
     let canvas;
     let kopPxs = [];
     let blokOnderKanten = [];
     try {
-      // Eerst wachten op de beelden, dan pas tekenen en meten (fix 1,
-      // raster-route): een lui stroomschemabeeld in de off-screen kopie
+      // Eerst wachten op de beelden, dan pas tekenen en meten: een lui
+      // stroomschemabeeld in de off-screen kopie
       // laden niet vanzelf en heeft tijdens het laden hoogte 0. html2canvas
       // zou het beeld wél tekenen (eigen imagelader), maar de offsetTop van
       // de koppen eronder was te laag gemeten en de repen snijden dan op de
@@ -3328,7 +3790,21 @@ async function exportPdfMetOpmaak() {
       // dezelfde helper als de printdialoog (incl. diens cap van 3 s).
       for (const img of binnen.querySelectorAll("img")) img.loading = "eager";
       await wachtOpPlaatjes(binnen);
+      // De hoogte wordt pas NA de plaatjeswacht gemeten. Ervoor meten
+      // onderschatte de preview (een beeld dat nog laadt heeft hoogte 0),
+      // hield de schaal op 2 en liet de foto alsnog op de "te hoog"-terugval
+      // stuiten terwijl verlagen de oplossing was.
+      const gemetenHoogte = Number(bron.scrollHeight) || 0;
+      if (gemetenHoogte > 0 && gemetenHoogte * schaal > MAX_CANVAS_PX) {
+        schaal = Math.max(1, Math.floor(MAX_CANVAS_PX / gemetenHoogte));
+      }
       canvas = await window.html2canvas(bron, { scale: schaal, useCORS: true, backgroundColor: "#ffffff" });
+      if (canvas.height > MAX_CANVAS_PX) {
+        throw Object.assign(
+          new Error(`preview te hoog voor één canvas (${canvas.height} px)`),
+          { teHoog: true }
+        );
+      }
       kopPxs = [...binnen.querySelectorAll("h1, h2, h3, h4")].map((el) => el.offsetTop * schaal);
       // Onderkanten van de blokken (alinea's, lijstitems, tabellen, ...) in
       // canvas-pixels, oplopend gesorteerd. De printtest van 28.11.2026
@@ -3424,13 +3900,16 @@ async function exportPdfMetOpmaak() {
       doc.text(koptekst, M.l, 12);
       doc.text(`${i} / ${nPages}`, 105, 290, { align: "center" });
     }
-    doc.save(`${(refInput.value.trim() || "advisory").replace(/[^\w-]/g, "_")}-opmaak.pdf`);
+    doc.save(`${bestandsBasis()}-opmaak.pdf`);
     statusT("pdf.h2c-klaar");
   } catch (e) {
     // Meestal een door CORS geblokkeerd extern plaatje in de preview of een
     // html2canvas-interne fout; de printdialoog kan in beide gevallen altijd.
+    // Een te hoge preview (canvas-limiet) krijgt een eigen melding: dat is
+    // geen storing maar een grens, en de printdialoog is daar de route.
     console.error("Advisory Writer: html2canvas-export mislukt; printdialoog als terugval", e);
-    statusT("pdf.h2c-fout");
+    if (e && e.teHoog) statusT("pdf.h2c-tehoog");
+    else statusT("pdf.h2c-fout");
     exportPdfPrinten();
   }
 }
@@ -3455,7 +3934,7 @@ if (pdfOpmaakBtn) {
 }
 
 // De tabs zijn toggle-knoppen: naast de class wordt ook aria-pressed gezet,
-// zodat een schermlezer meldt welke weergave actief is (A11y, punt 6).
+// zodat een schermlezer meldt welke weergave actief is.
 $("#tab-preview").addEventListener("click", () => {
   $("#tab-preview").classList.add("active"); $("#tab-raw").classList.remove("active");
   $("#tab-preview").setAttribute("aria-pressed", "true"); $("#tab-raw").setAttribute("aria-pressed", "false");
@@ -3491,7 +3970,7 @@ if (urlCve) {
   restoreState(); // laatste resultaat terugzetten (indien aanwezig)
 }
 
-// Testhaak (verbeterpunt 3): de UI-suite leest de interne API van de app
+// Testhaak: de UI-suite leest de interne API van de app
 // zelf, in plaats van dat de harness een lange lijst functienamen achter de
 // bron plakt. Alleen actief wanneer de harness de vlag zet vóór het laden;
 // in de browser staat de vlag er niet en gebeurt er niets. Het voordeel is
@@ -3506,14 +3985,17 @@ if (typeof globalThis !== "undefined" && globalThis.__ADVISORY_WRITER_TEST__) {
     maxSeverity, cveStatus, kevInfo, kevStatusText, parseSsvc, impactFromCvss,
     patchLine, extractProducts, extractCwes, discardedCveTokens, parseCveList,
     cleanCveToken, nvdStapMs, fetchJson, fetchCveProgram, benoemProducten, nowNl,
-    buildMarkdown, groepeerReferenties, compactAdvisory, fetchCve, fetchNvdBatch,
+    nlDate, briefDatum, kaartDatum, datumNaarTekst, hrefToegestaan,
+    buildMarkdown, groepeerReferenties, compactAdvisory, compactConfigurations, fetchCve, fetchNvdBatch,
     NVD_BATCH_MAX, clearCveCache, netIndexen,
     historyPush, historyRead, historyRestore, historyDelete, historyClearAll,
     historyRename, geschiedenisOptieTekst, generate, mdToHtml,
+    regelDiff, diffDoel, renderDiff, controleerAdvisory, renderControle,
+    verversKevEpss,
     epssUitRespons, laadEpss, clearEpssCache, epssInfo, epssRegelTekst,
     distributeurRegels, extraTrackers, isExtraTrackerUrl, loadKev, taalVoorkeur,
     kiesBeschrijving, UI_TEKSTEN,
-    pdfRegels, pdfRoute, pdfKoptekst, exportPdfJsPdf, captureFields,
+    pdfRegels, pdfRoute, pdfKoptekst, bestandsBasis, exportPdfJsPdf, captureFields,
     stroomRegelTekst, stroomWaarschuwing, toonStroomStatus, html2canvasKlaar,
     exportPdfMetOpmaak, exportPdfPrinten, setStatus,
     uiTaal, T, vertaalUi, statusT, herhaalStatus, renderCveCards, ernstLabel,

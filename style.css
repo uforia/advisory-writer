@@ -160,6 +160,11 @@ button.secondary:hover:not(:disabled) { background: var(--border); }
   margin: 0.7rem 0 0;
 }
 
+/* Foutstaat van de statusbalk (setStatus zet deze klasse). De kleur zat
+   eerder als inline style in app.js (#f87171, 5,3:1 op de kaart); hier is
+   hij 7,6:1 en staat de vormgeving bij de rest. */
+.status.error { color: #fca5a5; }
+
 /* ---------- CVE cards ---------- */
 
 #cve-cards { display: flex; flex-direction: column; gap: 1rem; }
@@ -400,6 +405,42 @@ input.hist-label-input {
 }
 
 .hidden { display: none !important; }
+
+/* ---------- Diff- en controlepaneel ---------- */
+
+.diff-panel, .controle-panel {
+  margin: 0.75rem 0 1rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  max-height: 22rem;
+  overflow: auto;
+}
+
+.diff-kop {
+  font-family: var(--font);
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--text);
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.diff-regel { white-space: pre-wrap; word-break: break-word; padding: 1px 4px; }
+.diff-regel.weg { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+.diff-regel.bij { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+.diff-gat { color: var(--text-muted); padding: 1px 4px; user-select: none; }
+
+.controle-regel { padding: 2px 4px; margin-bottom: 2px; border-radius: 4px; }
+.controle-regel b { font-family: var(--font); }
+.controle-regel.fout { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+.controle-regel.waarschuwing { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+.controle-regel.ok { background: rgba(34, 197, 94, 0.18); color: #86efac; }
 
 footer {
   max-width: 1000px;

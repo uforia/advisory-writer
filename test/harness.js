@@ -1,5 +1,5 @@
-/* Testharness voor de UI-suite (punt 6: splitsing van het ene test-ui.js in
-   vier bestanden, 29.11.2026).
+/* Testharness voor de UI-suite: de gedeelde infrastructuur achter de vier
+   testbestanden (29.11.2026).
 
    Dit bestand bevat de gedeelde infrastructuur die vóór de splitsing boven
    in test-ui.js stond, woordelijk hetzelfde: de DOM-stub (stub-elements per
@@ -13,10 +13,10 @@
                                          fetchJson/generate, KEV/EPSS,
                                          geschiedenis, a11y, mdToHtml,
                                          print-PDF-CSS, EPSS, distributeurs
-   - test-ui-export.js   secties 21-25b, PDF-export: jsPDF-loop, kop-helper,
+   - test-ui-export.js   secties 21-25c, PDF-export: jsPDF-loop, kop-helper,
                          35, 46           geschiedenislabel, stroomschema,
-                                         html2canvas-raster, weeskop- en
-                                         blokknip op de repengrens
+                                         html2canvas-raster, canvaslimiet,
+                                         weeskop- en blokknip op de repengrens
    - test-ui-net.js      secties 26-27,  afbreekbare verzoeken, printdialoog,
                          29-34, 36-39    timeouts, NVD-bundeling, klembord,
                                          cooldown, compactie, parallelfase,
@@ -60,7 +60,7 @@ const stubEl = () => {
   // setAttribute en addEventListener zijn geen noop meer: de a11y-test
   // controleert aria-pressed na een tabklik en heeft dus de gezette
   // attributen en de geregistreerde handlers nodig.
-  // removeAttribute bestaat ook: de aria-busy-throttle van setStatus (fix 6)
+  // removeAttribute bestaat ook: de aria-busy-throttle van setStatus
   // zet het attribuut en haalt het na de debounce weer weg; de a11y-check
   // in sectie 34 leest beide stappen via attrs mee.
   attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
@@ -110,7 +110,7 @@ const cachedStub = (key) => {
 // zodat de ouder-test aan het eind van de suite wat nog in de event loop
 // staat kan wegruimen; zie de toelichting bij de sandbox.
 const sandboxOpenTimers = new Set();
-// Virtuele klok (verbeterpunt 2): elke timer die de APP plant, verloopt in
+// Virtuele klok: elke timer die de APP plant, verloopt in
 // een tiende van de echte milliseconden - de plaatjescap van 3 s duurt zo
 // 300 ms, de paged-watchdog van 4 s 400 ms en de printvertraging van
 // 250 ms 25 ms. De app merkt er zelf niets van: hij kent alleen zijn eigen
@@ -131,7 +131,15 @@ const sandbox = {
       const el = stubEl();
       if (tag === "iframe") {
         el.contentWindow = {
-          document: { open: noop, write: noop, close: noop },
+          // createElement/head bestaan omdat de printroute de paged.js-polyfill
+          // nu zelf aan het printdocument aanhangt (geen inline script meer,
+          // zie de CSP in index.html): het script-element wordt hier
+          // aangemaakt en in head geplaatst.
+          document: {
+            open: noop, write: noop, close: noop, images: [],
+            createElement: () => ({ style: {}, setAttribute: noop, addEventListener: noop }),
+            head: { appendChild: noop },
+          },
           addEventListener: noop, removeEventListener: noop, focus: noop, print: noop,
         };
       }
@@ -175,7 +183,7 @@ const htmlSrc = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8"
 const cssSrc = fs.readFileSync(path.join(__dirname, "..", "style.css"), "utf8");
 const context = vm.createContext(sandbox);
 // De app stelt zijn interne API alleen beschikbaar wanneer deze vlag vóór
-// het laden in de context staat (verbeterpunt 3). De namenlijst staat
+// het laden in de context staat. De namenlijst staat
 // daardoor in app.js zelf, naast de functies die hij noemt: wordt daar een
 // functie hernoemd, dan faalt die lijst — de plek waar de naam thuishoort —
 // in plaats van een ReferenceError diep in deze harness. De vlag bestaat

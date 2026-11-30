@@ -13,7 +13,7 @@ const {
 } = require("./harness.js");
 
 const {
-  pdfRegels, pdfRoute, pdfKoptekst, exportPdfJsPdf, captureFields,
+  pdfRegels, pdfRoute, pdfKoptekst, bestandsBasis, exportPdfJsPdf, captureFields,
   geschiedenisOptieTekst, historyPush, historyRead, historyRestore, historyRename,
   setAdvisories, setLastMarkdown, buildMarkdown, mdToHtml,
   html2canvasKlaar, exportPdfMetOpmaak,
@@ -79,7 +79,7 @@ const kantEnKlaar = (async () => {
 
   // --- 22. pdfKoptekst en de layoutloop van exportPdfJsPdf ----------------
   // De helper is puur en dus direct testbaar; de layoutloop draait tegen een
-  // namaak-jsPDF die elke doc-aanroep noteert (punt 3 van de schone run: de
+  // namaak-jsPDF die elke doc-aanroep noteert (de
   // loop zelf draaide nog nooit in de tests). De namaak wrapt niet (één regel
   // per tekst) en telt tekenposities per pagina mee.
   cachedStub("#advisory-ref").value = "";
@@ -126,6 +126,16 @@ const kantEnKlaar = (async () => {
   check("jsPDF-loop: weeskopbescherming — de kop staat volledig op pagina 2, niet eenzaam onderaan pagina 1",
     [pg[0].some((d) => d.t === "Kop twee"), pg[1].some((d) => d.t === "Kop twee")], [false, true]);
   check("jsPDF-loop: bestandsnaam volgt het advisorynummer", laatsteDoc._naam, "ADV-2026-001.pdf");
+  // De versie hoort in de bestandsnaam: zonder dat overschreef een herissue
+  // 1.1 de 1.0 in de downloadmap, terwijl het versieveld juist voor dat
+  // onderscheid bestaat. De standaardversie 1.0 blijft eraf.
+  cachedStub("#advisory-versie").value = "1.1";
+  check("bestandsnaam: een herissue krijgt de versie achter het nummer",
+    bestandsBasis(), "ADV-2026-001-1.1");
+  cachedStub("#advisory-versie").value = "1.0";
+  check("bestandsnaam: de standaardversie 1.0 blijft weg",
+    bestandsBasis(), "ADV-2026-001");
+  cachedStub("#advisory-versie").value = "1.0";
   delete sandbox.window;
   cachedStub("#advisory-ref").value = "";
 
@@ -206,7 +216,7 @@ const kantEnKlaar = (async () => {
      imgHtml.includes("!<a")],
     [true, false]);
   check("stroomschema: markdown-koppeling blijft een ankertekst (regressie)",
-    mdToHtml("[klik](https://x.nl/a)").includes('<a href="https://x.nl/a" target="_blank" rel="noopener">klik</a>'), true);
+    mdToHtml("[klik](https://x.nl/a)").includes('<a href="https://x.nl/a" target="_blank" rel="noopener noreferrer">klik</a>'), true);
   check("stroomschema: tekstexport-route zet 'bijschrift: url' als regel",
     pdfRegels("![Stroomschema](https://x.nl/a.png)")[0],
     { tekst: "Stroomschema: https://x.nl/a.png", stijl: "tekst" });
@@ -235,7 +245,7 @@ const kantEnKlaar = (async () => {
   check("html2canvasKlaar: false zonder window.html2canvas", html2canvasKlaar(), false);
   setLastMarkdown("h2c-tekst");
   statusWrites.length = 0;
-  // Stub-hygiëne (punt 4 van de schone run): de gecachete stub-cache kent
+  // Stub-hygiëne: de gecachete stub-cache kent
   // één #advisory-preview die eerdere secties met inhoud hebben achtergelaten
   // (de generate-runs lieten er uitvoer in staan). De terugval mocht niet
   // van die restwaarde leven: een expliciet gezette inhoud vóór de aanroep
@@ -311,13 +321,39 @@ const kantEnKlaar = (async () => {
   check("html2canvas: knop staat tijdens de run op slot en herstelt daarna",
     [tijdens, knopH.disabled], [true, false]);
   delete sandbox.window;
+
+  // --- 25c. Canvaslimiet: te hoge preview valt terug met eigen melding ---
+  // Eén canvas mag in Chrome niet boven 16.384 px komen; daarboven levert
+  // html2canvas geen fout maar een lege of afgekapte foto, en dan was de PDF
+  // stilzwijgend onvolledig. De route verlaagt eerst de schaal als de
+  // gemeten hoogte dat toelaat en valt na het tekenen alsnog terug op de
+  // printdialoog (met eigen melding) als de foto zelf te groot blijkt.
+  sandbox.window = {
+    html2canvas: async () => ({ width: 1316, height: 17000 }), // ruim boven de grens
+    jspdf: { jsPDF: FakeJsPdf },
+  };
+  statusWrites.length = 0;
+  sandbox.console = { log: noop, warn: noop, error: noop }; // verwachte console-error
+  await exportPdfMetOpmaak();
+  sandbox.console = origConsole25;
+  check("canvaslimiet: een te hoge foto geeft de eigen melding en de printdialoog als terugval",
+    [statusWrites.some((w) => w.includes("te lang voor één canvasfoto")),
+     statusWrites[statusWrites.length - 1].includes("Printdialoog geopend")], [true, true]);
+  check("canvaslimiet: grens als constante en de schaal zakt mee met de gemeten hoogte",
+    [/const MAX_CANVAS_PX = 16000;/.test(src),
+     /schaal = Math\.max\(1, Math\.floor\(MAX_CANVAS_PX \/ gemetenHoogte\)\)/.test(src),
+     /e\.teHoog/.test(src)], [true, true, true]);
+  delete sandbox.window;
   cachedStub("#advisory-ref").value = "";
   cachedStub("#advisory-preview").innerHTML = ""; // stub-hygiëne: gedeelde stub leeg achterlaten
   // Bedrading en toeleveringsketen: CDN-tag met async/SRI, knop in HTML en
   // app.js, en de knop wordt na genereren/herstel uit disabled gehaald.
   const h2cTag = htmlSrc.match(/<script[^>]*html2canvas[^>]*>/)[0];
-  check("html2canvas: CDN-tag async en SRI-gepind (integrity sha512 + crossorigin)",
-    [/\basync\b/.test(h2cTag), /integrity="sha512-[A-Za-z0-9+/=]{60,}"/.test(h2cTag),
+  // sha256 of sha512: jsDelivr publiceert sha256 voor zijn bestanden, cdnjs
+  // sha512. Beide zijn geldige SRI-waarden; de check borgt dát er een hash
+  // staat, niet welke bitssterkte de CDN toevallig aanlevert.
+  check("html2canvas: CDN-tag async en SRI-gepind (integrity sha256/512 + crossorigin)",
+    [/\basync\b/.test(h2cTag), /integrity="sha(256|384|512)-[A-Za-z0-9+/=]{40,}"/.test(h2cTag),
      /crossorigin="anonymous"/.test(h2cTag)], [true, true, true]);
   check("html2canvas: knopbedrading in HTML en app.js (incl. inschakelen na generatie)",
     [/id="pdf-opmaak"/.test(htmlSrc),
@@ -332,7 +368,7 @@ const kantEnKlaar = (async () => {
   check("jsPDF: beide constructors geven alleen bestaande opties mee (geen useFileSaveAs)",
     [ctorsJsPdf.length, ctorsJsPdf.every((c) => !c.includes("useFileSaveAs"))], [2, true]);
 
-  // --- 25b. Weeskopbescherming op de repengrens (punt 6 schone run) ------
+  // --- 25b. Weeskopbescherming op de repengrens -------------------------
   // De raster-snijder kende de bescherming niet die de tekstexport en de
   // printdialoog al hadden: een kop vlak boven de repengrens kon eenzaam
   // onderaan een pagina eindigen. De namaak-html2canvas zet daarvoor een

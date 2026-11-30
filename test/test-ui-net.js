@@ -10,7 +10,7 @@
 "use strict";
 
 const {
-  noop, cachedStub, sandbox, src, htmlSrc, api, statusWrites,
+  noop, cachedStub, sandbox, src, htmlSrc, cssSrc, api, statusWrites,
   check, registreerSuite,
 } = require("./harness.js");
 
@@ -18,7 +18,7 @@ const {
   fetchJson, loadKev, resetKevState, kevState, laadEpss, clearEpssCache, epssInfo,
   exportPdfPrinten, stroomRegelTekst, stroomWaarschuwing, toonStroomStatus,
   fetchNvdBatch, NVD_BATCH_MAX, clearCveCache, generate, getAdvisories,
-  compactAdvisory, setAdvisories, setLastMarkdown, historyPush, historyRead,
+  compactAdvisory, compactConfigurations, extractProducts, setAdvisories, setLastMarkdown, historyPush, historyRead,
   buildMarkdown, mdToHtml, kevInfo, kevKoelUit, epssKoelUit, setStatus,
 } = api;
 
@@ -27,7 +27,7 @@ cachedStub("#prioriteit-select").value = "auto";
 const kantEnKlaar = (async () => {
 
   // --- 26. Afbreekbare achtergrondverzoeken (KEV/EPSS bij herstel) ---------
-  // Punt 3 van de schone run: een nieuwe generatie kapt de KEV-/EPSS-
+  // Een nieuwe generatie kapt de KEV-/EPSS-
   // verzoeken die restoreState op de achtergrond start af (AbortController),
   // zodat een trage lopende call niet alsnog over het nieuwe resultaat heen
   // renderde. Afbreken is géén uitval: kevFailed/epssFailed blijven uit en
@@ -91,7 +91,7 @@ const kantEnKlaar = (async () => {
     [/if \(achtergrondRun\) \{/.test(src), /achtergrondRun\.abort\(\)/.test(src)], [true, true]);
 
   // --- 27. Printdialoog wacht op nog ladende afbeeldingen -----------------
-  // Punt 5 van de schone run: een stroomschema-afbeelding vanaf een trage
+  // Een stroomschema-afbeelding vanaf een trage
   // URL was bij het afdrukken nog niet geladen en gaf een lege vlek in de
   // print. De app loopt na het load-event expliciet de documentafbeeldingen
   // na: printen pas als elk beeld laadt of faalt, met een cap zodat een
@@ -109,7 +109,14 @@ const kantEnKlaar = (async () => {
       listeners: {}, addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
       removed: false, remove() { this.removed = true; },
       contentWindow: {
-        document: { open: noop, write: noop, close: noop, images },
+        document: {
+          open: noop, write: noop, close: noop, images,
+          // De printroute hangt de paged.js-polyfill zelf aan het
+          // printdocument (geen inline script, zie de CSP in index.html),
+          // dus createElement en head zijn nodig.
+          createElement: () => ({ style: {}, setAttribute: noop, addEventListener: noop }),
+          head: { appendChild: noop },
+        },
         prints, focus: noop, print() { prints.push("print"); },
         addEventListener: noop, removeEventListener: noop,
       },
@@ -118,7 +125,7 @@ const kantEnKlaar = (async () => {
     return el;
   };
   setLastMarkdown("printtest");
-  // Sinds paged.js (optie 3) printt de dialoog pas als ZOWEL de plaatjeswacht
+  // Sinds paged.js print de dialoog pas als ZOWEL de plaatjeswacht
   // als het paged-script zich heeft gemeld. Deze sectie test de plaatjeswacht
   // zelf en simuleert daarom het goedkoopste paged-sein: het onerror-pad
   // (CDN afwezig) → kaal printen, precies het oude gedrag. Sectie 41 (deel 4)
@@ -168,13 +175,13 @@ const kantEnKlaar = (async () => {
   setLastMarkdown("");
   {
     // (a) elke console-oproep in app.js begint met het app-prefix. De teller
-    // is expliciet: drie foutpaden (genereren, jsPDF, html2canvas) en die
-    // drie moeten stuk voor stuk het prefix dragen.
+    // is expliciet: vier foutpaden (genereren, verversen van KEV/EPSS, jsPDF,
+    // html2canvas) en die vier moeten stuk voor stuk het prefix dragen.
     const foutLogs = src.match(/console\.error\("[^"]*"/g) || [];
     check("console: elk foutpad draagt het Advisory Writer-prefix", [
       foutLogs.length,
       foutLogs.every((m) => m.startsWith('console.error("Advisory Writer:')),
-    ], [3, true]);
+    ], [4, true]);
 
     // (b) het labelveld mag ontbreken zonder dat de init van de app kraakt.
     check("histLabel: ontbreekt het veld, dan kraakt de bedrading niet", [
@@ -225,6 +232,58 @@ const kantEnKlaar = (async () => {
     //     zodat KEV-feed (meerdere MB) en NVD eronder passen
     check("timeout: standaard van 30 s als constante in app.js",
       /const FETCH_TIMEOUT_MS = 30000;/.test(src), true);
+
+    // (d2) Het annulerende pad. De sandbox kent geen AbortSignal (het is een
+    // Node-globaal, geen JS-intrinsiek), dus zonder stub draait hier de
+    // terugval-wedloop. Deze twee checks zetten een minimale AbortSignal in
+    // de context en bewijzen dat het timeoutsignaal dan meegaat met het
+    // verzoek, en dat een afgaand timeoutsignaal de timeoutfout oplevert in
+    // plaats van de AbortError (dus zonder retry en met dezelfde melding).
+    const origAbortSignal = sandbox.AbortSignal;
+    let tijdSignaal29 = null;
+    let gezienSignaal29 = null;
+    sandbox.AbortSignal = {
+      timeout: () => (tijdSignaal29 = { aborted: false }),
+      any: (arr) => ({ gecombineerd: arr }),
+    };
+    sandbox.fetch = async (url, opts) => { gezienSignaal29 = opts && opts.signal; return { ok: true, json: async () => ({ ok: 1 }) }; };
+    await fetchJson("https://abort", { tries: 1, timeoutMs: 1000 });
+    check("timeout: met AbortSignal.timeout gaat het annulerende signaal mee naar fetch",
+      gezienSignaal29 === tijdSignaal29, true);
+    let abortPogingen29 = 0;
+    sandbox.fetch = async () => {
+      abortPogingen29++;
+      tijdSignaal29.aborted = true; // alsof de harde grens afliep
+      const e = new Error("aborted"); e.name = "AbortError"; throw e;
+    };
+    const rAbort29 = await fetchJson("https://abort2", { tries: 3, baseDelay: 1, timeoutMs: 1000 })
+      .then(() => ["geen fout", abortPogingen29], (e) => [e.message, abortPogingen29, !!e.noRetry]);
+    check("timeout: een afgaand timeoutsignaal geeft de timeoutfout zonder retry",
+      [/timeout/.test(rAbort29[0]), rAbort29[1], rAbort29[2]], [true, 1, true]);
+    // Kan de omgeving een aanroepersignaal niet combineren (AbortSignal.any
+    // ontbreekt), dan moet het signaal van de aanroeper het winnen en blijft
+    // de wedloop staan: een afbreekbare achtergrondrun mag niet stilzwijgend
+    // onafbreekbaar worden.
+    let gezienSignaal29b = "niets";
+    sandbox.AbortSignal = { timeout: () => ({ aborted: false }) };
+    sandbox.fetch = async (url, opts) => { gezienSignaal29b = opts && opts.signal; return { ok: true, json: async () => ({}) }; };
+    await fetchJson("https://abort3", { tries: 1, timeoutMs: 1000, signal: "AANROEPER" });
+    check("timeout: zonder AbortSignal.any wint het signaal van de aanroeper (afbreekbaarheid blijft)",
+      gezienSignaal29b, "AANROEPER");
+    // Breekt de omgeving zelf af met een DOMException "TimeoutError" (het
+    // gedrag van AbortSignal.timeout), dan moet de melding de Nederlandse
+    // timeouttekst zijn en niet de Engelse DOMException-tekst, en zonder retry.
+    let timeoutPogingen29 = 0;
+    sandbox.AbortSignal = { timeout: () => ({ aborted: false }) };
+    sandbox.fetch = async () => {
+      timeoutPogingen29++;
+      const e = new Error("signal timed out"); e.name = "TimeoutError"; throw e;
+    };
+    const rTimeout29 = await fetchJson("https://abort4", { tries: 3, baseDelay: 1, timeoutMs: 1000 })
+      .then(() => ["geen fout", timeoutPogingen29], (e) => [e.message, timeoutPogingen29, !!e.noRetry]);
+    check("timeout: een TimeoutError van de omgeving wordt de eigen timeoutfout zonder retry",
+      [/geen respons binnen/.test(rTimeout29[0]), rTimeout29[1], rTimeout29[2]], [true, 1, true]);
+    sandbox.AbortSignal = origAbortSignal;
 
     sandbox.fetch = origFetch29;
 
@@ -334,7 +393,7 @@ const kantEnKlaar = (async () => {
     };
     clearCveCache();
     cachedStub("#cve-input").value = "CVE-2026-5001, CVE-2026-5002";
-    // Verbeterpunt 4: de mislukte bundelcall logt nu één console-waarschuwing
+    // De mislukte bundelcall logt nu één console-waarschuwing
     // (voorheen spoorloos). Opvangen in plaats van wegzwijgen: de warn is
     // hier de testverwachting, de vm-console gaat zolang op stils.
     const origConsole30 = sandbox.console;
@@ -395,7 +454,7 @@ const kantEnKlaar = (async () => {
   }
 
   // --- 32. Uitval-cooldown: KEV en EPSS proberen opnieuw na vijf minuten ---
-  // Punt 4: een uitval op de KEV-feed of de EPSS-API was voorheen sessielijm -
+  // Een uitval op de KEV-feed of de EPSS-API was voorheen sessielijm -
   // de hele browsersessie lang vielen de regels weg, ook bij genereren tien
   // minuten later. Nu geldt een afkoelperiode van vijf minuten (lui
   // gecontroleerd bij binnenkomst van de loader). Dynamisch afgedwongen: uitval,
@@ -438,7 +497,7 @@ const kantEnKlaar = (async () => {
        /const EPSS_RETRY_MS = 5 \* 60 \* 1000;/.test(src)], [true, true]);
   }
 
-  // --- 33. Compacte geschiedenis- en staatsherstelrecords (punt 5) --------
+  // --- 33. Compacte geschiedenis- en staatsherstelrecords -----------------
   // Geschiedenis en staatsherstel bewaarden de volledige NVD-records: met
   // acht regels van drie CVE's kon dat honderden kilobytes tot een paar MB
   // worden (van de 5 MB LocalStorage). compactAdvisory houdt alleen over wat
@@ -483,6 +542,25 @@ const kantEnKlaar = (async () => {
       Object.keys(compact),
       ["id", "descriptions", "references", "metrics", "weaknesses", "affected",
        "configurations", "published", "vulnStatus", "cisaExploitAdd", "cisaActionDue", "_source"]);
+    // Configurations zijn het grootste deel van een NVD-record; de bouwer en
+    // de kaart lezen alleen de criteria. De rest (matchCriteriaId, vulnerable,
+    // versie-bereiken) is ballast in de 5 MB van LocalStorage.
+    const cfgGroot = { nodes: [{ operator: "OR", negate: false, cpeMatch: [
+      { vulnerable: true, criteria: "cpe:2.3:a:f5:nginx:1.31.8:*:*:*:*:*:*:*", matchCriteriaId: "ABC-1", versionStartIncluding: "0" },
+      { vulnerable: false, criteria: "cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*", matchCriteriaId: "ABC-2" },
+    ], children: [{ operator: "AND", cpeMatch: [{ vulnerable: true, criteria: "cpe:2.3:a:x:y:1:*:*:*:*:*:*:*", matchCriteriaId: "ABC-3" }] }] }] };
+    check("compact: configurations gereduceerd tot de criteria-boom",
+      compactConfigurations(cfgGroot),
+      { nodes: [{ cpeMatch: [{ criteria: "cpe:2.3:a:f5:nginx:1.31.8:*:*:*:*:*:*:*" }, { criteria: "cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*" }],
+        children: [{ cpeMatch: [{ criteria: "cpe:2.3:a:x:y:1:*:*:*:*:*:*:*" }] }] }] });
+    check("compact: configurations-compactie is idempotent",
+      JSON.stringify(compactConfigurations(compactConfigurations(cfgGroot))),
+      JSON.stringify(compactConfigurations(cfgGroot)));
+    // De producten uit de compacte configurations blijven leesbaar voor
+    // extractProducts (die splitst de criteria op ":").
+    check("compact: extractProducts werkt nog op de compacte configurations",
+      extractProducts({ configurations: compactConfigurations(cfgGroot) }),
+      ["f5 nginx", "linux linux_kernel", "x y"]);
     check("compact: referenties gekapt op zes met Vendor Advisory en Patch eerst",
       [compact.references.length, compact.references.map((r) => r.url).slice(0, 2)],
       [6, ["https://x/7", "https://x/5"]]);
@@ -528,12 +606,12 @@ const kantEnKlaar = (async () => {
     setLastMarkdown("");
   }
 
-  // --- 34. Nitjes-ronde (punt 6): gedeelde escape, veldgeheugen-cache, a11y ----
+  // --- 34. Nitjes-ronde: gedeelde escape, veldgeheugen-cache, a11y --------
   // Vier kleine afwerkingen, elk vastgezet: (a) mdToHtml kent geen eigen
   // escape-variant meer maar gebruikt escHtml (de enige HTML-escape van de
   // app), (b) het veldgeheugen houdt een in-memory kopie zodat typen niet
   // per toetsaanslag de hele JSON herleest en -parse, (c) de aria-live-
-  // statusbalk krijgt tijdens meldingsbursts tijdelijk aria-busy (fix 6),
+  // statusbalk krijgt tijdens meldingsbursts tijdelijk aria-busy,
   // zodat een schermlezer alleen de definitieve melding voorleest, en
   // (d) de lazy stroomschema-<img> wordt in sectie 24 (deel 2) op de
   // volledige tag gecheckt.
@@ -554,21 +632,41 @@ const kantEnKlaar = (async () => {
     check("veldgeheugen: één in-memory exemplaar als bron (cache + write-through)",
       [/let veldenCache = null;/.test(src), /function veldenLezen/.test(src),
        /function veldenSchrijven/.test(src)], [true, true, true]);
-    // (c) aria-busy-throttle: tijdens een burst is de regio busy (screen-
-    // readers slaan over), na de meldingsstilte van 400 ms (40 ms op de
-    // TIJD_SCHAAL; hier 60 ms wachten) valt de vlag weg en is de
-    // uiteindelijke melding weer voorleesbaar.
+    // (c) aria-busy-throttle: een LOSSEN melding wordt niet onderdrukt (er
+    // valt niets te bundelen); pas een tweede melding binnen het venster zet
+    // de vlag. Na de meldingsstilte van 400 ms (40 ms op de TIJD_SCHAAL;
+    // hier 60 ms wachten) valt de vlag weg en is de uiteindelijke melding
+    // weer voorleesbaar. Eerst een eventuele lopende burst laten aflopen,
+    // anders is de eerste meting afhankelijk van wat eerdere secties deden.
+    await new Promise((r) => setTimeout(r, 60));
     cachedStub("#status").removeAttribute("aria-busy");
-    setStatus("tussenmelding");
-    check("a11y: setStatus markeert de live-region busy tijdens een meldingsburst",
-      cachedStub("#status").attrs["aria-busy"], "true");
+    setStatus("tussenmelding 1");
+    const eersteBusy = cachedStub("#status").attrs["aria-busy"];
+    setStatus("tussenmelding 2");
+    const tweedeBusy = cachedStub("#status").attrs["aria-busy"];
+    check("a11y: een losse melding blijft voorleesbaar, een tweede binnen de burst zet aria-busy",
+      [eersteBusy, tweedeBusy], [undefined, "true"]);
     await new Promise((r) => setTimeout(r, 60)); // de debounce van 400 ms verloopt (geschaald)
     check("a11y: na meldingsstilte verdwijnt aria-busy en staat de definitieve melding",
       [cachedStub("#status").attrs["aria-busy"], cachedStub("#status").textContent],
-      [undefined, "tussenmelding"]);
+      [undefined, "tussenmelding 2"]);
+    // (c2) Foutstaat: de kleur zat als inline style in app.js (#f87171 naast
+    // de vormgeving in style.css). Nu zet setStatus een klasse en woont de
+    // kleur in de stylesheet; de check borgt beide kanten, inclusief het
+    // verdwijnen van de inline stijl.
+    cachedStub("#status").classLog.length = 0;
+    setStatus("gaat mis", true);
+    const alsFout34 = cachedStub("#status").classLog.slice();
+    setStatus("gaat goed");
+    check("status: foutstaat via de klasse 'error', niet via een inline kleur",
+      [alsFout34.some(([op, c]) => op === "add" && c === "error"),
+       cachedStub("#status").classLog.some(([op, c]) => op === "remove" && c === "error"),
+       /\.status\.error\s*\{[^}]*color:/.test(cssSrc),
+       /statusEl\.style\.color/.test(src)],
+      [true, true, true, false]);
   }
 
-  // ---------- 36. Parallel KEV + EPSS na de CVE-fase (verbeterpunt 2) ----------
+  // ---------- 36. Parallel KEV + EPSS na de CVE-fase -------------------------
   {
     // Voorheen liepen loadKev en laadEpss na elkaar: de wachttijd van de
     // trage KEV-feed (meerdere MB) telde op bij die van EPSS. Bewijs van de
@@ -612,7 +710,7 @@ const kantEnKlaar = (async () => {
     sandbox.fetch = origFetch36;
   }
 
-  // ---------- 37. Zichtbare stroomschema-weigering (evaluatieronde punt 5) ----------
+  // ---------- 37. Zichtbare stroomschema-weigering --------------------------
   // Een geweigerd URL-schema liet de beeldregel woordloos vallen. Nu meldt
   // de statusbalk de weigering: helper stroomWaarschuwing (puur, direct
   // testbaar) plus toonmomenten in refreshOutput en de afsluitende
@@ -676,7 +774,7 @@ const kantEnKlaar = (async () => {
     cachedStub("#stroomschema").value = ""; // stub-hygiëne
   }
 
-  // ---------- 38. Deellink-basis op file:// (evaluatieronde punt 6) ----------
+  // ---------- 38. Deellink-basis op file:// --------------------------------
   // location.origin is op een bestand-URL het letterlijke "null", waardoor
   // elke gedeelde link met "null/" begon. De handler bouwt de basis nu uit
   // het eigen adres (zonder oude query/hash) als er geen echte origin is;
@@ -707,7 +805,7 @@ const kantEnKlaar = (async () => {
     sandbox.navigator = origNav38;
   }
 
-  // ---------- 39. Retry-knop na uitval (optie 7) ----------
+  // ---------- 39. Retry-knop na uitval -------------------------------------
   // Na een beurt met een zachte uitval verschijnt "Probeer opnieuw" onder de
   // statusbalk. De knop draait een volledige generatie én heft de KEV/EPSS-
   // cooldown op; een gewone genereerknop respecteert die cooldown juist.
