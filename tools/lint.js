@@ -13,11 +13,10 @@
 
    Wat dit script NIET kan (en `node --check` ook niet): een vergeten
    `await`, een ongebruikte lokale variabele binnen een functie, een globale
-   die niet bestaat. Daarvoor is een echte parser nodig; `eslint.config.js`
-   staat klaar voor wie die stap wil zetten (`npm i -D eslint` + `npx
-   eslint .`). Bewust geen devDependency: de app heeft nul runtime-
-   afhankelijkheden en de CI doet geen install-stap, en dat is meer waard
-   dan een lint die alleen na een `npm install` werkt.
+   die niet bestaat. Daarvoor draait na dit script `eslint .` met
+   `eslint.config.js`; eslint staat als devDependency in package.json en de
+   CI doet daarvoor een `npm ci`. De app zelf houdt nul runtime-afhankelijk-
+   heden: eslint is gereedschap, geen onderdeel van wat de browser laadt.
 
    Stil bij succes (exit 0), één regel per probleem bij een fout (exit 1) —
    dezelfde conventie als `node --check`, zodat de CI-stap leesbaar blijft. */

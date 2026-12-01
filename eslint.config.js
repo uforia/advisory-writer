@@ -1,4 +1,4 @@
-/* ESLint-configuratie (flat config, ESLint 9).
+/* ESLint-configuratie (flat config, ESLint 10).
    `npm run lint` draait naast `node --check` ook deze config: die vangt wat
    een syntaxcheck per definitie niet ziet — een ongebruikte variabele, een
    vergeten `await` in een async functie, een globale die niet bestaat.

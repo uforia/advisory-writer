@@ -33,7 +33,7 @@ Elke generatie haalde álle CVE's opnieuw op; één nummer toevoegen aan een bes
 - Vink **"Vers ophalen (geen cache)"** aan naast de genereerknop om de cache te omzeilen; de verse gegevens worden wél opnieuw gecachet. De voorkeur wordt onthouden.
 - **Velden wissen** maakt ook de CVE-cache leeg.
 - De cache is per browsersessie: een nieuw tabblad of een herstart van de browser betekent een schone lei. In privémodus of bij geblokkeerde opslag valt de cache gewoon weg (de app blijft werken).
-- De **KEV-lijst** volgt een eigen regime: die staat 24 uur in LocalStorage (`advisory-writer:kev-v2`), niet in sessionStorage. Een sessiegebonden cache met een TTL van een uur werd in de praktijk nooit gebruikt, want de sessie was altijd korter dan de TTL; elke nieuwe browsersessie haalde de feed van meerdere MB opnieuw bij CISA. De bewaarde vorm is minimaal (per CVE alleen het nummer en de KEV-datum, samen ongeveer 45 kB), want LocalStorage is 5 MB en wordt gedeeld met de geschiedenis en het staatsherstel. **Velden wissen** en **Ververs KEV/EPSS** legen hem.
+- De **KEV-lijst** volgt een eigen regime: die staat 24 uur in LocalStorage (`advisory-writer:kev-v2`), niet in sessionStorage. Een sessiegebonden cache met een TTL van een uur werd in de praktijk nooit gebruikt, want de sessie was altijd korter dan de TTL; elke nieuwe browsersessie haalde de feed van meerdere MB opnieuw bij CISA. De bewaarde vorm is minimaal (per CVE alleen het nummer en de KEV-datum, samen ongeveer 55 kB voor de hele catalogus van ruim 1.800 regels), want LocalStorage is 5 MB en wordt gedeeld met de geschiedenis en het staatsherstel. **Velden wissen** en **Ververs KEV/EPSS** legen hem.
 
 ## Bewerkbare raw-markdown en geschiedenis
 

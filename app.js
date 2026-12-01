@@ -843,8 +843,9 @@ const KEV_RETRY_MS = 5 * 60 * 1000;
 // betekende dat elke nieuwe browsersessie de feed opnieuw van CISA haalde:
 // de TTL was korter dan de levensduur van de sessie, dus de cache werd in de
 // praktijk nooit gebruikt. De bewaarde vorm is bewust minimaal — per CVE
-// alleen het nummer en de KEV-datum, samen ongeveer 45 kB voor de hele
-// catalogus — want localStorage is 5 MB en wordt gedeeld met de geschiedenis
+// alleen het nummer en de KEV-datum, samen ongeveer 55 kB voor de hele
+// catalogus (ruim 1.800 regels eind 2026, dertig tekens per regel)
+// — want localStorage is 5 MB en wordt gedeeld met de geschiedenis
 // en de staatsherstel-sleutel. Bij een volle of geblokkeerde opslag valt
 // alles terug op gedrag als voorheen (netjes, zonder foutmelding).
 const KEV_CACHE_KEY = "advisory-writer:kev-v2";
