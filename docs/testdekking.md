@@ -73,7 +73,7 @@ terugval. Sectie 25c zet de canvaslimiet vast: een foto boven de grens van
 16.000 px geeft de eigen melding `pdf.h2c-tehoog` en de printdialoog als
 terugval, en de schaal zakt mee met de gemeten hoogte van de verborgen kopie.
 
-## test-ui-net.js - netwerk en meldingen (secties 26-27, 29-34, 36-39)
+## test-ui-net.js - netwerk en meldingen (secties 26-27, 29-34, 36-39, 51)
 
 Afbreekbare achtergrondverzoeken (signaaldoorifte in `fetchJson`, `AbortError`
 zonder retry en zonder uitvalmarkering in beide loaders, gebundelde
@@ -102,6 +102,16 @@ parallelle KEV-/EPSS-fase, de zichtbare stroomschema-weigering, de deellink-basi
 op `file://` (origin `"null"` valt terug op het eigen adres) en de retry-knop na
 uitval (verschijnt bij uitval, respecteert cooldown en CVE-cache, klik heft de
 cooldown op, verdwijnt na een geslaagde beurt).
+
+Sectie 51 dekt twee afwerkingen uit de verbeterlijst. De sneltoets Ctrl/Cmd+Enter
+hangt als één `keydown`-handler op `document`: Enter zonder modifier genereert
+niet, Ctrl+Enter start een generatie en houdt de standaardactie tegen, en terwijl
+er al een generatie loopt doet de toets niets (geen tweede run naast de eerste).
+Daarnaast bewaakt de sectie de README-splitsing: `README.md` heeft nog maar drie
+secties (Gebruik, Documentatie, Bestanden), blijft onder de 20 kB, linkt alle vijf
+`docs/`-bestanden, elk docs-bestand begint met een kop, linkt terug en bevat de
+verhuisde tekst, en de tweeëntwintig verhuisde sectiekoppen staan elk precies één
+keer.
 
 ## test-ui-taal.js - taal en uitbreiding (secties 40-50)
 
@@ -154,6 +164,26 @@ is van de actieve.
 Sectie 50 dekt het verversen van KEV/EPSS: zonder CVE-gegevens alleen een melding
 en geen crash, en de knop staat in de pagina en is in beide talen vertaald.
 
+Sectie 51 dekt de sneltoets Ctrl/Cmd+Enter en de README-splitsing: één
+keydown-handler op `document`, Enter zonder modifier genereert niet, Ctrl+Enter
+wel (en houdt de standaardactie tegen), een lopende generatie laat de toets niets
+doen, README houdt alleen Gebruik/Documentatie/Bestanden over, de index linkt de
+vijf docs-bestanden, elk doc begint met een kop en linkt terug, de tweeëntwintig
+verhuisde secties staan elk precies één keer, en de zwaarste onderwerpen staan in
+hun eigen bestand.
+
+Sectie 52 dekt de verbeterronde V1, V3, V4, V5 en V6. V1: de KEV-lijst staat in
+`localStorage` onder `advisory-writer:kev-v2` met een TTL van 24 uur, een
+geslaagde laadbeurt schrijft de compacte vorm `[id, datum]` weg en `clearKevCache`
+haalt hem er weer uit. V3: de deellink draagt `ref` en `versie` mee, de
+standaardversie 1.0 en een leeg nummer blijven weg, en de app leest beide
+parameters bij het openen. V4: `bevatEenVan` is hoofdletterongevoelig, een
+herschreven misbruikzin geldt als vermelding en een ontkenning niet als
+bevestiging. V5: de JSON-exportknop staat in de pagina, de handler schrijft de
+compacte vorm en de knop is in beide talen vertaald. V6: `wachtOpPlaatjes` geeft
+`"klaar"` of `"traag"` terug, beide PDF-routes melden een verstreken cap, en de
+helper is direct getest (geen beelden, en een beeld dat niet laadt).
+
 ## test-cvss.js
 
 De CVSS-scorer: v3.1- en v4.0-parsing, vectoropbouw, severity-mapping en de
@@ -172,8 +202,10 @@ annulerende timeout, foutklasse) 352 tests. De ronde van 1.12.2026 (de acht
 kleinere punten plus de CSP) voegde twaalf cases toe in `test-ui-taal.js`
 (secties 46 en 47) en twee in `test-ui.js` (linkvalidatie in `mdToHtml`), en de
 ronde van 2.12.2026 (diff, controle, KEV/EPSS verversen) nog eens veertien in
-`test-ui-taal.js` (secties 48-50), waarmee de suite op 387 komt. Die laatste twee
-rondes zijn nog niet opnieuw op tijd gemeten.
+`test-ui-taal.js` (secties 48-50), waarmee de suite op 387 komt. Daarna volgden
+de sneltoets en de README-splitsing (tien cases in `test-ui-net.js`, sectie 51)
+en de verbeterronde V1/V3/V4/V5/V6 (veertien cases, sectie 52), waarmee de suite
+op 411 staat. De laatste drie rondes zijn nog niet opnieuw op tijd gemeten.
 
 ## Extern geverifieerd
 

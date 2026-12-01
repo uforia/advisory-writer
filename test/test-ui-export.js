@@ -420,7 +420,6 @@ const kantEnKlaar = (async () => {
   // met dezelfde helper als de printdialoog, vóór het tekenen én meten.
   {
     const oorspronkelijkeCreate = sandbox.document.createElement;
-    let kopie = null;
     let nepImgs = [];
     let nepKoppen = [];
     // De kopie-stub krijgt twee gescheiden querySelectorAll-vragen: de
@@ -430,7 +429,7 @@ const kantEnKlaar = (async () => {
     sandbox.document.createElement = (tag) => {
       const el = oorspronkelijkeCreate(tag);
       if (tag === "div") {
-        el.appendChild = function (c) { this.children.push(c); kopie = c; c.querySelectorAll = (s) => (s === "img" ? nepImgs : nepKoppen); };
+        el.appendChild = function (c) { this.children.push(c); c.querySelectorAll = (s) => (s === "img" ? nepImgs : nepKoppen); };
         el.remove = () => { el.removed = true; };
       }
       return el;

@@ -645,6 +645,14 @@ const kantEnKlaar = (async () => {
     [mdToHtml("> citaat").includes("<blockquote>citaat</blockquote>"),
      mdToHtml("---").includes("<hr>"),
      mdToHtml("regel een\nregel twee").includes("<p>regel een regel twee</p>")], [true, true, true]);
+  // Opeenvolgende citaatregels horen in één blockquote: elke regel kreeg
+  // eerder een eigen blok met eigen marge en rand, wat een citaat van drie
+  // regels tot drie losse blokken maakte.
+  check("mdToHtml: opeenvolgende citaatregels vormen één blockquote",
+    mdToHtml("> een\n> twee\n\nlos"),
+    "<blockquote>een<br>twee</blockquote>\n<p>los</p>");
+  check("mdToHtml: een lege regel sluit het citaat af",
+    mdToHtml("> een\n\n> twee").match(/<blockquote>/g).length, 2);
 
   // --- 17. print-PDF: paginanummers, lopende kop en favicon --------------
   check("pdf: paginanummers via @page-margebox (counter(page) / counter(pages))",

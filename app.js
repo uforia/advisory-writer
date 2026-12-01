@@ -2,7 +2,7 @@
    Advisory Writer — bouwt security advisories uit CVE-nummers.
    Eén pagina, geen build: open index.html in de browser.
 
-   Oriëntatie (de volledige uitleg staat in README.md):
+   Oriëntatie (de volledige uitleg staat in README.md en docs/):
      - Vier databronnen, alle CORS-enabled en zonder verplichte
        sleutel: NVD API 2.0, CVE Program (terugval), CISA KEV en
        FIRST EPSS.
@@ -54,6 +54,7 @@ const noCacheInput = $("#no-cache");
 const fetchBtn = $("#fetch-btn");
 const copyBtn = $("#copy-btn");
 const downloadBtn = $("#download-btn");
+const jsonBtn = $("#json-btn");
 const pdfBtn = $("#pdf-btn");
 const pdfOpmaakBtn = $("#pdf-opmaak");
 const pdfPrintInput = $("#pdf-print");
@@ -228,6 +229,8 @@ const UI_TEKSTEN = {
     "knop.ophalen": "Ophalen & genereren",
     "knop.kopieer": "Markdown kopiëren",
     "knop.download": ".md downloaden",
+    "knop.json": "JSON exporteren",
+    "knop.json.title": "Download de opgehaalde CVE-gegevens als JSON (compacte vorm, dezelfde die de geschiedenis bewaart): handig om ze in een ticket of een script te hergebruiken",
     "knop.pdf": "PDF exporteren",
     "knop.pdf.title": "Download de advisory als PDF-bestand (jsPDF); vink „PDF via printdialoog” aan voor de browserprintdialoog met alle HTML-opmaak",
     "knop.pdfopmaak": "PDF met opmaak",
@@ -324,6 +327,8 @@ const UI_TEKSTEN = {
     "pdf.h2c-ontbreekt": "html2canvas en/of jsPDF niet geladen (CDN traag of geblokkeerd); printdialoog als terugval.",
     "pdf.h2c-run": "PDF met opmaak samenstellen (preview fotograferen)...",
     "pdf.h2c-klaar": "PDF met opmaak gedownload (raster: tekst is niet selecteerbaar).",
+    "pdf.h2c-plaatje-traag": "PDF met opmaak gedownload, maar een afbeelding kwam niet binnen 3 seconden binnen; die staat als lege plek in de PDF.",
+    "pdf.print-plaatje-traag": "Afdruk gestart, maar een afbeelding kwam niet binnen 3 seconden binnen; die staat als lege vlek in de afdruk.",
     "pdf.h2c-fout": "html2canvas-export mislukt; printdialoog als terugval.",
     "pdf.h2c-tehoog": "De advisory is te lang voor één canvasfoto; de printdialoog is geopend en levert dezelfde opmaak met selecteerbare tekst.",
     "diff.kop": "Verschil met {label}: {weg} regel(s) weg, {bij} regel(s) bij",
@@ -405,6 +410,8 @@ const UI_TEKSTEN = {
     "knop.ophalen": "Fetch & generate",
     "knop.kopieer": "Copy Markdown",
     "knop.download": "Download .md",
+    "knop.json": "Export JSON",
+    "knop.json.title": "Download the fetched CVE data as JSON (compact form, the same one the history stores): useful for reusing it in a ticket or a script",
     "knop.pdf": "Export PDF",
     "knop.pdf.title": "Download the advisory as a PDF file (jsPDF); tick “PDF via print dialog” for the browser print dialog with all HTML formatting",
     "knop.pdfopmaak": "Formatted PDF",
@@ -501,6 +508,8 @@ const UI_TEKSTEN = {
     "pdf.h2c-ontbreekt": "html2canvas and/or jsPDF not loaded (CDN slow or blocked); print dialog as fallback.",
     "pdf.h2c-run": "Composing formatted PDF (photographing the preview)...",
     "pdf.h2c-klaar": "Formatted PDF downloaded (raster: text is not selectable).",
+    "pdf.h2c-plaatje-traag": "Formatted PDF downloaded, but an image did not arrive within 3 seconds; it appears as a blank spot in the PDF.",
+    "pdf.print-plaatje-traag": "Print started, but an image did not arrive within 3 seconds; it appears as a blank patch in the print.",
     "pdf.h2c-fout": "html2canvas export failed; print dialog as fallback.",
     "pdf.h2c-tehoog": "The advisory is too long for a single canvas capture; the print dialog has been opened and delivers the same formatting with selectable text.",
     "diff.kop": "Difference from {label}: {weg} line(s) removed, {bij} line(s) added",
@@ -720,11 +729,27 @@ function restoreFields() {
 
 function initFieldMemory() {
   restoreFields();
+  // Laatst bewaarde waarde per veld: input én change vuren allebei op een
+  // tekstveld, en zonder deze vergelijking schreef elk blur de hele staat
+  // opnieuw weg.
+  const vorigeVeldwaarde = new Map();
   for (const id of MEMORIZED_FIELDS) {
     const el = document.getElementById(id);
     if (!el) continue;
-    el.addEventListener("input", () => { saveField(el); queueRefresh(); });
-    el.addEventListener("change", () => { saveField(el); queueRefresh(); });
+    // input én change vuren allebei op een tekstveld (change bij blur). Beide
+    // luisteraars blijven staan (change is op sommige browsers de enige die
+    // een keuzelijst meldt), maar de handler slaat over als de waarde sinds de
+    // vorige keer niet is veranderd. Dat scheelt een volledige JSON.stringify
+    // plus LocalStorage-schrijfactie per blur.
+    const bewaarVeld = () => {
+      const v = el.type === "checkbox" ? el.checked : el.value;
+      if (vorigeVeldwaarde.has(el.id) && vorigeVeldwaarde.get(el.id) === v) return;
+      vorigeVeldwaarde.set(el.id, v);
+      saveField(el);
+      queueRefresh();
+    };
+    el.addEventListener("input", bewaarVeld);
+    el.addEventListener("change", bewaarVeld);
   }
   const detailsEl = document.querySelector("details.options");
   if (detailsEl) {
@@ -741,6 +766,7 @@ function initFieldMemory() {
       veldenCache = null; // de in-memory kop moet meewissen
       clearCveCache(); // ook de CVE-fetchcache leeg: wissen = écht opnieuw
       clearEpssCache(); // idem voor de EPSS-cache
+      clearKevCache(); // en de KEV-lijst, die nu in localStorage staat
       location.reload();
     });
   }
@@ -812,18 +838,25 @@ let kevFailed = false;
 let kevFailedAt = 0;
 const KEV_RETRY_MS = 5 * 60 * 1000;
 
-// De KEV-feed is meerdere MB; de (compacte) lijst wordt daarom één uur in
-// sessionStorage gecachet, zodat een herladen pagina de feed niet opnieuw
-// hoeft op te halen. Bij een volle of geblokkeerde cache valt alles terug
-// op gedrag als voorheen (netjes, zonder foutmelding).
-const KEV_CACHE_KEY = "advisory-writer:kev-v1";
-const KEV_TTL_MS = 60 * 60 * 1000;
+// De KEV-feed is meerdere MB; de compacte lijst wordt daarom 24 uur in
+// localStorage gecachet. Eerder stond hij een uur in sessionStorage, en dat
+// betekende dat elke nieuwe browsersessie de feed opnieuw van CISA haalde:
+// de TTL was korter dan de levensduur van de sessie, dus de cache werd in de
+// praktijk nooit gebruikt. De bewaarde vorm is bewust minimaal — per CVE
+// alleen het nummer en de KEV-datum, samen ongeveer 45 kB voor de hele
+// catalogus — want localStorage is 5 MB en wordt gedeeld met de geschiedenis
+// en de staatsherstel-sleutel. Bij een volle of geblokkeerde opslag valt
+// alles terug op gedrag als voorheen (netjes, zonder foutmelding).
+const KEV_CACHE_KEY = "advisory-writer:kev-v2";
+const KEV_TTL_MS = 24 * 60 * 60 * 1000;
 
 function kevCacheLoad() {
   try {
-    const s = JSON.parse(sessionStorage.getItem(KEV_CACHE_KEY));
+    const s = JSON.parse(localStorage.getItem(KEV_CACHE_KEY));
     if (s && Array.isArray(s.entries) && Date.now() - s.ts < KEV_TTL_MS) {
-      kevMap = new Map(s.entries);
+      // De opgeslagen vorm is [id, datum]; kevInfo leest alleen dateAdded,
+      // dus het record wordt hier weer opgebouwd.
+      kevMap = new Map(s.entries.map(([id, datum]) => [id, { cveID: id, dateAdded: datum }]));
       return true;
     }
   } catch { /* geen/blokkeerde cache (privémodus, file://): opnieuw ophalen */ }
@@ -832,11 +865,18 @@ function kevCacheLoad() {
 
 function kevCacheSave() {
   try {
-    // compact opslaan: alleen ID en datum; de volledige feed zou de
-    // sessionStorage-quota (meestal 5 MB) onnodig belasten
-    const entries = [...kevMap].map(([id, v]) => [id, { cveID: id, dateAdded: v.dateAdded }]);
-    sessionStorage.setItem(KEV_CACHE_KEY, JSON.stringify({ ts: Date.now(), entries }));
+    const entries = [...kevMap].map(([id, v]) => [id, v.dateAdded]);
+    localStorage.setItem(KEV_CACHE_KEY, JSON.stringify({ ts: Date.now(), entries }));
   } catch { /* quota bereikt: cachen overgeslagen */ }
+}
+
+// Wissen hoort bij "Velden wissen" en bij "Ververs KEV/EPSS": beide willen
+// écht opnieuw ophalen, en met een cache in localStorage overleeft de oude
+// lijst anders zelfs een herlaadbeurt.
+function clearKevCache() {
+  kevMap = null;
+  kevFailed = false;
+  try { localStorage.removeItem(KEV_CACHE_KEY); } catch { /* opslag kan ontbreken */ }
 }
 
 // Het optionele signaal maakt het verzoek afbreekbaar (zie achtergrondRun):
@@ -1591,6 +1631,38 @@ function compactConfigurations(cfg) {
   return { nodes: ((cfg && cfg.nodes) || []).map(knip) };
 }
 
+// De metrics zijn na de configuratie-ingreep het grootste veld: elke CVE
+// draagt alle CVSS-varianten met de volledige cvssData (elke subscore, de
+// vector, de bron-tijdlijn). collectCvss, overallSeverity en pickMetric lezen
+// alleen type, source, severity, cvssData.baseScore, cvssData.baseSeverity en
+// cvssData.vectorString. De vorm blijft exact de NVD-vorm, zodat elke lezer
+// ongewijzigd werkt; alleen de ongebruikte sleutels vallen weg. Sleutels die
+// geen cvssMetric zijn (metrics.ssvcV203, waar parseSsvc op zoekt) blijven
+// onaangeroerd staan.
+function compactMetric(d) {
+  if (!d || typeof d !== "object") return d;
+  const uit = {};
+  for (const k of ["type", "source", "severity"]) if (d[k] !== undefined) uit[k] = d[k];
+  if (d.cvssData && typeof d.cvssData === "object") {
+    const cd = {};
+    for (const k of ["baseScore", "baseSeverity", "vectorString"]) {
+      if (d.cvssData[k] !== undefined) cd[k] = d.cvssData[k];
+    }
+    uit.cvssData = cd;
+  }
+  return uit;
+}
+
+function compactMetrics(m) {
+  if (!m || typeof m !== "object") return m;
+  if (Array.isArray(m)) return m.map(compactMetrics);
+  const uit = {};
+  for (const [k, v] of Object.entries(m)) {
+    uit[k] = /^cvssMetric/i.test(k) && Array.isArray(v) ? v.map(compactMetric) : v;
+  }
+  return uit;
+}
+
 function compactAdvisory(c) {
   if (c._fetchFailed) return { id: c.id, _fetchFailed: true }; // mislukte stub: niets te compacteren
   const d = Array.isArray(c.descriptions) ? c.descriptions : [];
@@ -1607,7 +1679,7 @@ function compactAdvisory(c) {
     id: c.id,
     descriptions: besch,
     references: referentiesVoorOpslag(c), // max 6 + extra-trackers, Vendor Advisory/Patch eerst
-    metrics: c.metrics,
+    metrics: compactMetrics(c.metrics),
     weaknesses: c.weaknesses,
     affected: c.affected,
     configurations: compactConfigurations(c.configurations),
@@ -2002,10 +2074,14 @@ async function fetchCve(cveId) {
     statusT("status.nvd-poging", { id: cveId, reden: e.message });
     cve = await fetchCveProgram(cveId);
   }
-  // Alleen succesvolle ritten cachen; een _cached-vlag van een eerdere
-  // hit hoort niet in het opgeslagen exemplaar.
+  // Alleen een echte NVD-uitkomst cachen; een _cached-vlag van een eerdere
+  // hit hoort niet in het opgeslagen exemplaar. De CVE Program-uitkomst is
+  // een terugval, geen succes: werd die gecachet, dan serveerde de cache een
+  // uur lang de uitgeklede record en deed "Probeer opnieuw" niets, want de
+  // cache-hit kwam vóór elk nieuw NVD-verzoek. De CNA-API heeft geen
+  // snelheidslimiet, dus opnieuw ophalen kost daar niets.
   delete cve._cached;
-  cveCacheSet(cveId, cve);
+  if (cve._source === "NVD") cveCacheSet(cveId, cve);
   return cve;
 }
 
@@ -2369,7 +2445,22 @@ function mdToHtml(md) {
     // Let op: de regels zijn allang escaped (esc() draait vóór de lus), dus een
     // citation-teken staat hier als &gt;. De oorspronkelijke test /^>/ was daardoor
     // nooit waar en blokkeerde het blockquote-subdeel (nu getest, sectie 16).
-    if (/^&gt;\s?/.test(line)) { flushPara(); out.push(`<blockquote>${inline(line.replace(/^&gt;\s?/, ""))}</blockquote>`); continue; }
+    if (/^&gt;\s?/.test(line)) {
+      flushPara();
+      // Opeenvolgende citaatregels horen in één blockquote, niet elk in een
+      // eigen blok: een citaat van drie regels gaf drie losse blokken met
+      // eigen marge en rand. Verzamel de aansluitende regels in één keer en
+      // laat de lus eroverheen springen.
+      const stukken = [];
+      let j = i;
+      while (j < lines.length && /^&gt;\s?/.test(lines[j])) {
+        stukken.push(lines[j].replace(/^&gt;\s?/, ""));
+        j++;
+      }
+      out.push(`<blockquote>${stukken.map(inline).join("<br>")}</blockquote>`);
+      i = j - 1;
+      continue;
+    }
     if (/^---+$/.test(line.trim())) { flushPara(); out.push("<hr>"); continue; }
     if (line.trim()) para.push(line.trim()); else flushPara(); // lege regel: alinea-einde
   }
@@ -2495,7 +2586,7 @@ function historyPush() {
   // blijft de basis; alleen bij een botsing komt er een volgnummer achter.
   let key = ts;
   for (let n = 2; list.some((e) => e.key === key); n++) key = `${ts}#${n}`;
-  const label = new Intl.DateTimeFormat("nl-NL", {
+  const label = new Intl.DateTimeFormat(uiTaal() === "en" ? "en-GB" : "nl-NL", {
     day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Amsterdam",
   }).format(new Date(ts));
   list.unshift({
@@ -2583,6 +2674,7 @@ function historyRestore(key) {
   outputPanel.classList.remove("hidden");
   copyBtn.disabled = downloadBtn.disabled = pdfBtn.disabled = false;
   if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = false;
+  if (jsonBtn) jsonBtn.disabled = false;
   if (e.cves && e.cves.length) {
     cveInput.value = e.cves.join("\n");
     saveField(cveInput);
@@ -2741,6 +2833,36 @@ function renderDiff() {
 // Engelse interface met een Nederlandse brief moet Nederlandse fragmenten
 // zoeken. De functie is puur (geen DOM-schrijfacties) zodat de tests hem
 // los kunnen aanroepen.
+//
+// De merkers zijn een ondergrens, geen exacte zin. Wie de brief handmatig
+// herschrijft houdt de strekking maar niet de formulering, en dan gaf deze
+// controle een valse melding: "de brief zegt niet dat er actief misbruik is"
+// terwijl er woordelijk iets stond als "wordt actief geëxploiteerd". Per
+// claim staat daarom een kleine lijst alternatieven in beide talen, en één
+// treffer is genoeg. De enkelvoudige merkers in BRIEF_TEKSTEN blijven
+// bestaan (de documentatie en de tests verwijzen ernaar) en gelden als
+// eerste alternatief.
+const CONTROLE_ALTERNATIEVEN = {
+  kevActief: ["actief misbruik", "actief misbruikt", "actief geëxploiteerd",
+    "active exploitation", "actively exploited", "known exploited"],
+  // De geruststellende variant wordt vóór de actieve getoetst en uit de tekst
+  // gestript: "geen actief misbruik" bevat anders de actieve merker en dan
+  // zou een brief die het misbruik juist ontkent als bevestiging gelden.
+  kevGeen: ["geen actief misbruik", "niet actief misbruikt",
+    "no active exploitation", "not known to be exploited"],
+  patch: ["patch beschikbaar", "patch uitgebracht", "is gepatcht",
+    "patch available", "patch released", "has been patched"],
+  epss: ["epss"],
+};
+
+// Staat één van de fragmenten in de tekst? De uitsluitlijst wordt er eerst
+// uitgehaald, zodat een ontkenning niet als bevestiging telt.
+function bevatEenVan(md, lijst, uitsluit) {
+  let laag = String(md || "").toLowerCase();
+  for (const u of uitsluit || []) laag = laag.split(String(u).toLowerCase()).join(" ");
+  return lijst.some((m) => laag.includes(String(m).toLowerCase()));
+}
+
 function controleerAdvisory() {
   const fouten = [];
   const waars = [];
@@ -2766,26 +2888,29 @@ function controleerAdvisory() {
   if (ontbreekt.length) fouten.push(T("controle.cve-ontbreekt", { lijst: ontbreekt.join(", ") }));
   if (extra.length) waars.push(T("controle.cve-extra", { lijst: extra.join(", ") }));
   // Misbruikclaim: per CVE met actief misbruik moet de brief dat zeggen. De
-  // merkers komen uit het briefwoordenboek; de geruststellende merker is
-  // bewust geen deelstring van de actieve ("Er is geen" tegenover "Er is").
+  // geruststellende variant wordt eerst getoetst en uit de tekst gestript,
+  // zodat een ontkenning nooit als bevestiging geldt.
   const merkerActief = B("controle.merker-kev-actief");
   const merkerGeen = B("controle.merker-kev-geen");
+  const heeftGeen = md.includes(merkerGeen) || bevatEenVan(md, CONTROLE_ALTERNATIEVEN.kevGeen);
+  const heeftActief = md.includes(merkerActief)
+    || bevatEenVan(md, CONTROLE_ALTERNATIEVEN.kevActief, CONTROLE_ALTERNATIEVEN.kevGeen);
   const actief = advisories.filter((c) => !c._fetchFailed && kevInfo(c)?.actief).map((c) => c.id);
-  if (actief.length && !md.includes(merkerActief)) {
+  if (actief.length && !heeftActief) {
     fouten.push(T("controle.kev-actief", { lijst: actief.join(", ") }));
   }
   const heeftKevInfo = advisories.some((c) => !c._fetchFailed && kevInfo(c) !== null);
-  if (heeftKevInfo && !md.includes(merkerActief) && !md.includes(merkerGeen)) {
+  if (heeftKevInfo && !heeftActief && !heeftGeen) {
     waars.push(T("controle.kev-geen"));
   }
   // Patchregel: een bekende patchversie hoort in de brief te staan.
   const metPatch = advisories.filter((c) => !c._fetchFailed && fixedVersion(c)).map((c) => c.id);
-  if (metPatch.length && !md.includes(B("controle.merker-patch"))) {
+  if (metPatch.length && !bevatEenVan(md, CONTROLE_ALTERNATIEVEN.patch)) {
     fouten.push(T("controle.patch", { lijst: metPatch.join(", ") }));
   }
   // EPSS: een beschikbare score hoort in de brief te staan.
   const metEpss = advisories.filter((c) => !c._fetchFailed && epssInfo(c)).map((c) => c.id);
-  if (metEpss.length && !md.includes(B("controle.merker-epss"))) {
+  if (metEpss.length && !bevatEenVan(md, CONTROLE_ALTERNATIEVEN.epss)) {
     waars.push(T("controle.epss"));
   }
   if (!impactInput.value.trim()) waars.push(T("controle.impact"));
@@ -2824,10 +2949,7 @@ async function verversKevEpss() {
   }
   statusT("ververs.bezig");
   const voor = new Map(advisories.map((c) => [c.id, JSON.stringify(kevInfo(c) || null)]));
-  kevMap = null;
-  kevFailed = false;
-  kevFailedAt = 0;
-  try { sessionStorage.removeItem(KEV_CACHE_KEY); } catch { /* opslag kan ontbreken */ }
+  clearKevCache();
   clearEpssCache();
   const open = advisories.filter((c) => !c._fetchFailed);
   await Promise.all([loadKev(), laadEpss(open.map((c) => c.id))]);
@@ -2841,11 +2963,19 @@ async function verversKevEpss() {
 
 const STATE_KEY = "advisory-writer:state-v1";
 
+// Laatst weggeschreven staat. refreshOutput draait na elke veldwijziging en
+// schreef ook weg als er niets veranderd was (een debounce die afgaat zonder
+// dat de tekst anders is). De vergelijking kost één string-vergelijking en
+// bespaart een synchrone LocalStorage-schrijfactie van de volledige staat.
+let laatsteStateJson = null;
 function saveState() {
   try {
-    localStorage.setItem(STATE_KEY, JSON.stringify(
+    const json = JSON.stringify(
       { advisories: advisories.map(compactAdvisory), markdown: lastMarkdown, manual: manualEdits },
-      jsonZonderCacheVlag));
+      jsonZonderCacheVlag);
+    if (json === laatsteStateJson) return;
+    localStorage.setItem(STATE_KEY, json);
+    laatsteStateJson = json;
   } catch { /* te groot of geblokkeerd: niet opslaan */ }
 }
 
@@ -2864,6 +2994,7 @@ function restoreState() {
   outputPanel.classList.remove("hidden");
   copyBtn.disabled = downloadBtn.disabled = pdfBtn.disabled = false;
   if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = false;
+  if (jsonBtn) jsonBtn.disabled = false;
   statusT("state.hersteld");
   // KEV en EPSS op de achtergrond bijladen als die gegevens ontbreken
   // (dezelfde route als in generate()). Twee losse .then-callbacks bouwden
@@ -2955,9 +3086,13 @@ function renderCveCards() {
       ${status ? `<div class="warn">${status.note}</div>` : ""}
       ${c._source === "CVE Program API" ? `<div class="warn">${T("kaart.cveprog")}</div>` : ""}
     `;
+    // Invoer in een beschrijving gaat via queueRefresh (150 ms debounce).
+    // refreshOutput herbouwt de hele preview (mdToHtml over de volledige
+    // tekst) én schrijft de staat weg; per toetsaanslag was dat een volledige
+    // parse plus een synchrone JSON.stringify van alle CVE-records.
     card.querySelector(".desc-edit").addEventListener("input", (e) => {
       c._descEdit = e.target.value;
-      refreshOutput();
+      queueRefresh();
     });
     cveCards.appendChild(card);
   }
@@ -3048,6 +3183,7 @@ async function generate() {
   downloadBtn.disabled = true;
   pdfBtn.disabled = true;
   if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = true;
+  if (jsonBtn) jsonBtn.disabled = true;
   try {
     await generateUitvoeren(ids, genegeerd);
   } catch (e) {
@@ -3071,6 +3207,7 @@ async function generate() {
     downloadBtn.disabled = false;
     pdfBtn.disabled = false;
     if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = false;
+    if (jsonBtn) jsonBtn.disabled = false;
   }
 }
 
@@ -3266,7 +3403,17 @@ $("#share-btn").addEventListener("click", async () => {
   const basis = !location.origin || location.origin === "null"
     ? location.href.split(/[?#]/)[0]
     : `${location.origin}${location.pathname}`;
-  const url = `${basis}?cve=${encodeURIComponent(ids.join(","))}`;
+  // Nummer en versie meenemen: de ontvanger opent dan niet alleen dezelfde
+  // CVE's maar dezelfde advisory. De versie valt weg als hij de standaard
+  // 1.0 is (die voegt niets toe en houdt de link kort), het
+  // advisorynummer alleen als het is ingevuld.
+  const params = new URLSearchParams();
+  params.set("cve", ids.join(","));
+  const deelRef = refInput.value.trim();
+  const deelVersie = versieInput.value.trim();
+  if (deelRef) params.set("ref", deelRef);
+  if (deelVersie && deelVersie !== "1.0") params.set("versie", deelVersie);
+  const url = `${basis}?${params.toString()}`;
   try {
     await navigator.clipboard.writeText(url);
     statusT("share.gelukt", { url });
@@ -3284,6 +3431,30 @@ downloadBtn.addEventListener("click", () => {
   URL.revokeObjectURL(a.href);
   historyPush(); // handmatige correcties na het exporteren vastleggen
 });
+
+// JSON-export van de opgehaalde CVE-gegevens: dezelfde compacte vorm die de
+// geschiedenis en het staatsherstel gebruiken, dus precies wat de app zelf
+// nodig heeft en niets meer. Bedoeld om de gegevens in een ticket, een
+// script of een ander hulpmiddel te hergebruiken zonder ze uit de PDF over
+// te typen. De _cached-vlag gaat eruit via dezelfde replacer als bij het
+// opslaan: die zegt alleen iets tijdens de lopende generatiebeurt.
+if (jsonBtn) {
+  jsonBtn.addEventListener("click", () => {
+    if (!advisories.length) return;
+    const blob = new Blob([JSON.stringify({
+      gegenereerd: new Date().toISOString(),
+      ref: refInput.value.trim() || null,
+      versie: versieInput.value.trim() || "1.0",
+      briefTaal: briefTaal(),
+      cves: advisories.map(compactAdvisory),
+    }, jsonZonderCacheVlag, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${bestandsBasis()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+}
 
 // Geschiedenis: Kies een eerdere regel uit de dropdown om die advisory
 // (tekst + gegevens + CVE-lijst) terug te zetten.
@@ -3448,6 +3619,12 @@ function pdfKoptekst() {
 // (querySelectorAll). De cap (standaard 3 s) voorkomt dat één onbereikbaar
 // plaatje de export eindeloos ophoudt; een onafgemaakt beeld gaat dan zoals
 // voorheen door.
+// De uitkomst zegt WAT er gebeurde: "klaar" (alle beelden binnen, of er was
+// geen beeld) of "traag" (de cap verstreken terwijl er nog een beeld
+// openstond). De aanroeper kan daarmee melden dat een traag beeld als gat in
+// de PDF staat in plaats van dat stil te laten gebeuren: het verschil tussen
+// "er was geen plaatje" en "het plaatje kwam niet op tijd" was tot nu toe
+// onzichtbaar.
 function wachtOpPlaatjes(wortel, capMs = 3000) {
   return new Promise((resolve) => {
     // Een echte <img> heeft altijd addEventListener; de extra check houdt
@@ -3456,11 +3633,19 @@ function wachtOpPlaatjes(wortel, capMs = 3000) {
     // delen met de plaatjeszoek).
     const imgEls = [...(wortel.images || wortel.querySelectorAll("img"))]
       .filter((i) => i && !i.complete && typeof i.addEventListener === "function");
-    if (!imgEls.length) return resolve();
+    if (!imgEls.length) return resolve("klaar");
     let nog = imgEls.length;
-    const klaar = () => { if (--nog <= 0) resolve(); };
+    let afgelopen = false;
+    const klaar = () => {
+      if (afgelopen) return;
+      if (--nog <= 0) { afgelopen = true; resolve("klaar"); }
+    };
     for (const i of imgEls) { i.addEventListener("load", klaar); i.addEventListener("error", klaar); }
-    setTimeout(resolve, capMs);
+    setTimeout(() => {
+      if (afgelopen) return;
+      afgelopen = true;
+      resolve("traag"); // cap verstreken: er stond nog minstens één beeld open
+    }, capMs);
   });
 }
 
@@ -3643,6 +3828,11 @@ function exportPdfPrinten() {
         cleanup(); // print ging niet open: geen afterprint om op te wachten
       }
     }, 250); // korte vertraging zodat styling is toegepast
+    // Een beeld dat de cap van 3 s niet haalde, staat als lege vlek in de
+    // afdruk. Dat is geen fout in de app (de URL kan traag of onbereikbaar
+    // zijn), maar het is wel zichtbaar in het resultaat en dus moet het
+    // gemeld worden in plaats van stil te gebeuren.
+    if (plaatjesTraag) statusT("pdf.print-plaatje-traag", null, true);
   };
   // paged-machine: de print gaat pas af als ZOWEL de
   // plaatjeswacht als het paged-script zich hebben gemeld. Het script kan
@@ -3651,6 +3841,7 @@ function exportPdfPrinten() {
   // Paged-object (SRI-verwerpeling zonder error-event) telt als kaal.
   const w = iframe.contentWindow;
   let plaatjesKlaar = false;
+  let plaatjesTraag = false; // cap verstreken met een openstaand beeld
   let pagedGemeld = false; // script heeft zich gemeld (klaar óf mislukt)
   let pagedModus = "kaal"; // "paged" als de polyfill er werkelijk is
   let pagedGestart = false;
@@ -3682,7 +3873,11 @@ function exportPdfPrinten() {
   // onload VÓÓR het schrijven toewijzen: bij document.write/close kan het
   // load-event al vóór de toewijzing afvuren, waardoor print() nooit draaide.
   iframe.onload = () => {
-    wachtOpPlaatjes(doc).then(() => { plaatjesKlaar = true; pagedProbeer(); });
+    wachtOpPlaatjes(doc).then((uitslag) => {
+      plaatjesTraag = uitslag === "traag";
+      plaatjesKlaar = true;
+      pagedProbeer();
+    });
   };
   doc.open();
   // Lopende kop op elke printpagina: advisorynummer/titel via een margebox,
@@ -3691,7 +3886,7 @@ function exportPdfPrinten() {
   // helper als de jsPDF-route.
   const koptekst = pdfKoptekst();
   doc.write(
-    `<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8"><title>${docTitle}</title>` +
+    `<!DOCTYPE html><html lang="${briefTaal()}"><head><meta charset="utf-8"><title>${docTitle}</title>` +
     `<style>${PRINT_CSS}</style>` +
     `<style>@page { @top-center { content: "${koptekst}"; font-size: 8.5pt; color: #777; } }</style>` +
     `</head><body>${previewEl.innerHTML}</body></html>`
@@ -3780,6 +3975,7 @@ async function exportPdfMetOpmaak() {
     let canvas;
     let kopPxs = [];
     let blokOnderKanten = [];
+    let traagPlaatje = false;
     try {
       // Eerst wachten op de beelden, dan pas tekenen en meten: een lui
       // stroomschemabeeld in de off-screen kopie
@@ -3789,7 +3985,8 @@ async function exportPdfMetOpmaak() {
       // verkeerde plekken. Dus: eager laden forceren en wachten met
       // dezelfde helper als de printdialoog (incl. diens cap van 3 s).
       for (const img of binnen.querySelectorAll("img")) img.loading = "eager";
-      await wachtOpPlaatjes(binnen);
+      const plaatjesUitslag = await wachtOpPlaatjes(binnen);
+      if (plaatjesUitslag === "traag") traagPlaatje = true;
       // De hoogte wordt pas NA de plaatjeswacht gemeten. Ervoor meten
       // onderschatte de preview (een beeld dat nog laadt heeft hoogte 0),
       // hield de schaal op 2 en liet de foto alsnog op de "te hoog"-terugval
@@ -3901,7 +4098,11 @@ async function exportPdfMetOpmaak() {
       doc.text(`${i} / ${nPages}`, 105, 290, { align: "center" });
     }
     doc.save(`${bestandsBasis()}-opmaak.pdf`);
-    statusT("pdf.h2c-klaar");
+    // Een beeld dat de cap van 3 s niet haalde, staat als lege plek in de
+    // foto. De PDF is verder goed, dus dit is een waarschuwing naast de
+    // succesmelding, geen terugval.
+    if (traagPlaatje) statusT("pdf.h2c-plaatje-traag", null, true);
+    else statusT("pdf.h2c-klaar");
   } catch (e) {
     // Meestal een door CORS geblokkeerd extern plaatje in de preview of een
     // html2canvas-interne fout; de printdialoog kan in beide gevallen altijd.
@@ -3946,11 +4147,34 @@ $("#tab-raw").addEventListener("click", () => {
   rawEl.classList.remove("hidden"); previewEl.classList.add("hidden");
 });
 
+// Sneltoets Ctrl/Cmd+Enter: genereren vanuit elk veld, zodat de
+// belangrijkste actie van de app niet per se een muisclick vraagt. De
+// handler hangt op document, want de gebruiker typt in het CVE-veld, in
+// een beschrijving of in een briefveld. Twee uitsluitingen: loopt er al een
+// generatie (fetchBtn.disabled), dan doet de toets niets, en in een
+// invoerveld waar Enter zelf betekenis heeft (een textarea) blijft de
+// toets ook staan, want Ctrl/Cmd+Enter voegt daar geen regel toe.
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key !== "Enter") return;
+  if (fetchBtn.disabled) return;
+  e.preventDefault();
+  generate();
+});
+
 // defaults: eerst opgeslagen velden herstellen, daarna alleen nog lege
 // velden voorzien van een automatische standaardwaarde.
 initFieldMemory();
 vertaalUi(); // bediening in de (herstelde of automatische) interface-taal
-const urlCve = new URLSearchParams(location.search).get("cve");
+const urlParams = new URLSearchParams(location.search);
+const urlCve = urlParams.get("cve");
+// ref en versie uit de deellink: de ontvanger opent dezelfde advisory, niet
+// alleen dezelfde nummers. Beide zijn vrije tekst uit de URL en belanden in
+// de brief zoals elk ingevuld veld — dezelfde vertrouwensgrens als het
+// CVE-veld, en de preview escapet ze.
+const urlRef = urlParams.get("ref");
+const urlVersie = urlParams.get("versie");
+if (urlRef) refInput.value = urlRef;
+if (urlVersie) versieInput.value = urlVersie;
 if (urlCve) {
   // Via de deellink geplakte rommel (puntjes, losse komma's) netjes opschonen;
   // onbruikbare stukjes laten we achter, want de rest van de app leest de
@@ -3991,9 +4215,11 @@ if (typeof globalThis !== "undefined" && globalThis.__ADVISORY_WRITER_TEST__) {
     historyPush, historyRead, historyRestore, historyDelete, historyClearAll,
     historyRename, geschiedenisOptieTekst, generate, mdToHtml,
     regelDiff, diffDoel, renderDiff, controleerAdvisory, renderControle,
+    bevatEenVan, CONTROLE_ALTERNATIEVEN,
     verversKevEpss,
     epssUitRespons, laadEpss, clearEpssCache, epssInfo, epssRegelTekst,
     distributeurRegels, extraTrackers, isExtraTrackerUrl, loadKev, taalVoorkeur,
+    clearKevCache, wachtOpPlaatjes,
     kiesBeschrijving, UI_TEKSTEN,
     pdfRegels, pdfRoute, pdfKoptekst, bestandsBasis, exportPdfJsPdf, captureFields,
     stroomRegelTekst, stroomWaarschuwing, toonStroomStatus, html2canvasKlaar,
@@ -4005,12 +4231,14 @@ if (typeof globalThis !== "undefined" && globalThis.__ADVISORY_WRITER_TEST__) {
     epssKoelUit: () => { epssFailedAt = 0; },
     kevState: () => ({ map: kevMap ? kevMap.size : null, failed: kevFailed }),
     resetKevState: () => {
-      kevMap = null;
-      kevFailed = false;
-      try { sessionStorage.removeItem(KEV_CACHE_KEY); } catch { /* opslag kan ontbreken */ }
+      clearKevCache();
     },
     setAdvisories: (a) => { advisories = a; },
     getAdvisories: () => advisories,
     setLastMarkdown: (s) => { lastMarkdown = s; },
+    // Testhaak: de zichtbaarheid van de retry-knop is een toestand, geen
+    // DOM-eigenschap. De suite leest hem hier in plaats van de classList van
+    // de stub te ontleden.
+    retryKnopVisible: () => retryKnopVisible,
   };
 }

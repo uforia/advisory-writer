@@ -1,8 +1,8 @@
 # Continue integratie voor advisory-writer. De checks zijn de testsuite zelf
 # (`npm test` draait de vijf testbestanden expliciet, zie package.json) en de
 # lintstap ervoor (`npm run lint` → tools/lint.js: syntaxcheck per bestand,
-# het __api-contract en ongebruikte top-level declaraties). Beide exact
-# dezelfde commando's als lokaal.
+# het __api-contract en ongebruikte top-level declaraties, gevolgd door
+# `eslint .` met eslint.config.js). Beide exact dezelfde commando's als lokaal.
 #
 # Node-versie: een matrix over 22 en 24. 22 is de oudste ondersteunde LTS,
 # 24 de versie waarop lokaal wordt geverifieerd. Die tweede is geen luxe: op
@@ -10,8 +10,12 @@
 # MODULE_NOT_FOUND, terwijl 22 die vorm nog slikt. Zonder de 24-run in CI zou
 # zo'n regressie pas op de werkplek opduiken.
 #
-# Geen install-stap: de app heeft nul runtime-afhankelijkheden (zie README),
-# dus er is niets te `npm install`.
+# Install-stap: de app zelf heeft nul runtime-afhankelijkheden, maar eslint is
+# een devDependency. `npm ci` installeert die uit de lockfile; dat vereist dat
+# package-lock.json up-to-date is (na een wijziging in devDependencies lokaal
+# `npm install` draaien en de lock meepushen). Zonder die stap faalt `npm ci`
+# met een lock-mismatch, en dat is de bedoeling: een verouderde lock hoort
+# hard te falen, niet stil te werken.
 #
 # Aanname: de repo staat op GitHub met `main` als standaardbranch. Voor
 # GitLab hoort dit in `.gitlab-ci.yml`; Gitea/Forgejo Actions accepteert dit
@@ -54,5 +58,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
       - run: npm run lint
       - run: npm test

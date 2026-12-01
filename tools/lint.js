@@ -76,7 +76,15 @@ function apiContract(rel) {
   const start = src.indexOf("globalThis.__api = {");
   if (start < 0) return; // geen testhaak in dit bestand
   const eind = src.indexOf("\n  };", start);
-  const blok = src.slice(start, eind < 0 ? src.length : eind);
+  // Commentaar binnen het object mag geen exportnaam lijken. Zonder deze
+  // twee regels leest de kommasplitsing hieronder de tekst van een
+  // toelichting als naam: een regel die eindigt op ", geen" levert het
+  // token "geen" op, en dat is dan een ontbrekende declaratie. De
+  // [^:]-guard houdt "https://..." in een string buiten schot.
+  const blok = src
+    .slice(start, eind < 0 ? src.length : eind)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
   const namen = new Set();
   for (const regel of blok.split("\n")) {
     for (const token of regel.split(",")) {

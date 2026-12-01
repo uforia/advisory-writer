@@ -26,7 +26,9 @@ const browserGlobals = {
 const nodeGlobals = {
   require: "readonly", module: "readonly", exports: "readonly",
   process: "readonly", console: "readonly", __dirname: "readonly",
-  setTimeout: "readonly", clearTimeout: "readonly", Buffer: "readonly",
+  setTimeout: "readonly", clearTimeout: "readonly",
+  setInterval: "readonly", clearInterval: "readonly",
+  URLSearchParams: "readonly", Buffer: "readonly",
 };
 
 const kernRegels = {
@@ -58,6 +60,14 @@ const kernRegels = {
   "valid-typeof": "error",
 };
 
+// Testdubbels zijn bewust async zonder await: ze vervangen een API die een
+// Promise teruggeeft (namaak-fetch, namaak-html2canvas). require-await zou
+// elke dubbel aanwijzen en de suite dwingen om er een kunstmatige await in te
+// zetten, wat de dubbel minder trouw maakt aan het echte contract. De regel
+// blijft staan waar hij telt: in app.js. no-unused-vars blijft hier wél aan,
+// want die vond twee echte overblijfselen.
+const testRegels = { ...kernRegels, "require-await": "off" };
+
 module.exports = [
   {
     // De CDN-bestanden en de PDF-uitvoer zijn geen bron van ons.
@@ -73,12 +83,12 @@ module.exports = [
     rules: kernRegels,
   },
   {
-    files: ["test/**/*.js", "eslint.config.js"],
+    files: ["test/**/*.js", "tools/**/*.js", "eslint.config.js"],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: "commonjs",
       globals: nodeGlobals,
     },
-    rules: kernRegels,
+    rules: testRegels,
   },
 ];

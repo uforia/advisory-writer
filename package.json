@@ -7,8 +7,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "lint": "node tools/lint.js",
+    "lint": "node tools/lint.js && eslint .",
     "test": "node --test test/test-cvss.js test/test-ui.js test/test-ui-export.js test/test-ui-net.js test/test-ui-taal.js",
     "test:tap": "node --test --test-reporter=tap test/test-cvss.js test/test-ui.js test/test-ui-export.js test/test-ui-net.js test/test-ui-taal.js"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0"
   }
 }

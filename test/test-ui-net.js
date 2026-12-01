@@ -1,12 +1,13 @@
-/* UI-suite, deel 3 van 4: NETWERK & MELDINGEN (secties 26 t/m 39).
+/* UI-suite, deel 3 van 4: NETWERK & MELDINGEN (secties 26 t/m 39 en 51).
    Afbreekbare achtergrondverzoeken, de printdialoog-plaatjeswacht, de
    consistentieblokken, de fetch-timeout en stroomschemaschema's, de
    NVD-bundeling, klembord, uitval-cooldown, compactie, de nitjesronde,
-   de parallelfase, de stroomschema-weigering, de deellink op file:// en
-   de retry-knop. Zelfde sandbox en check-hulp als de kern (harness.js);
-   wachttijden staan op de TIJD_SCHAAL-schaal (0,1): de app-timers van de
-   printdialoog (250 ms styling, 3 s cap, 4 s watchdog) en van de
-   aria-busy-debounce (400 ms) zijn in de wachttijden meegerekend. */
+   de parallelfase, de stroomschema-weigering, de deellink op file://,
+   de retry-knop, en tot slot de sneltoets Ctrl/Cmd+Enter met de
+   README-splitsing (sectie 51). Zelfde sandbox en check-hulp als de kern
+   (harness.js); wachttijden staan op de TIJD_SCHAAL-schaal (0,1): de
+   app-timers van de printdialoog (250 ms styling, 3 s cap, 4 s watchdog)
+   en van de aria-busy-debounce (400 ms) zijn in de wachttijden meegerekend. */
 "use strict";
 
 const {
@@ -20,6 +21,9 @@ const {
   fetchNvdBatch, NVD_BATCH_MAX, clearCveCache, generate, getAdvisories,
   compactAdvisory, compactConfigurations, extractProducts, setAdvisories, setLastMarkdown, historyPush, historyRead,
   buildMarkdown, mdToHtml, kevInfo, kevKoelUit, epssKoelUit, setStatus,
+  maxSeverity, impactFromCvss,
+  clearKevCache, wachtOpPlaatjes, controleerAdvisory, bevatEenVan,
+  CONTROLE_ALTERNATIEVEN, setKevMap, T, UI_TEKSTEN,
 } = api;
 
 cachedStub("#prioriteit-select").value = "auto";
@@ -55,11 +59,11 @@ const kantEnKlaar = (async () => {
     [abortPogingen, abortGegooid], [1, true]);
   resetKevState();
   let kevPogingen = 0;
-  // NB: sessieopslag expliciet leegmaken: eerdere secties (de generate-
-  // runs) kunnen de KEV-feed al in sessionStorage hebben gezet, en die
-  // cache doet loadKev de fetch overslaan - dan telt kevPogingen één te
-  // laag. resetKevState zelf laat de sessiecaches bewust intact (het is
-  // ook de testhaak voor de terugvalroutes), dus de wis is hier expliciet.
+  // NB: beide opslagen expliciet leegmaken. Eerdere secties (de generate-
+  // runs) kunnen de KEV-feed al bewaard hebben - sinds V1 in localStorage,
+  // niet meer in sessionStorage - en die cache doet loadKev de fetch
+  // overslaan; dan telt kevPogingen één te laag. resetKevState wist de
+  // KEV-lijst inmiddels zelf, maar de sessieopslag (CVE-cache) blijft staan.
   sandbox.sessionStorage.clear();
   sandbox.fetch = async () => { kevPogingen++; const e = new Error("afgebroken"); e.name = "AbortError"; throw e; };
   await loadKev({});
@@ -577,6 +581,32 @@ const kantEnKlaar = (async () => {
       "Eigen tekst");
     check("compact: hercompactie van een compact record is een no-op",
       JSON.stringify(compactAdvisory(compact)), JSON.stringify(compact));
+    // De metrics zijn na de configuratie-ingreep het grootste veld: elke CVE
+    // droeg alle CVSS-varianten met de volledige cvssData. Alleen de velden
+    // die collectCvss/overallSeverity/pickMetric lezen blijven over; de vorm
+    // blijft de NVD-vorm en niet-cvssMetric-sleutels (ssvcV203, waar
+    // parseSsvc op zoekt) blijven onaangeroerd.
+    const ruisMetrics = {
+      cvssMetricV31: [{
+        type: "Primary", source: "nvd@nist.gov",
+        cvssData: { baseScore: 9.8, baseSeverity: "CRITICAL", vectorString: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", attackVector: "NETWORK", baseScoreX: 1 },
+        exploitabilityScore: 3.9, impactScore: 5.9,
+      }],
+      ssvcV203: [{ ssvcData: { options: [{ exploitation: "active" }] } }],
+    };
+    const compactRuim = compactAdvisory({ id: "CVE-2026-9100", metrics: ruisMetrics });
+    check("compact: metrics houden alleen de gelezen velden over",
+      [Object.keys(compactRuim.metrics.cvssMetricV31[0].cvssData).sort(),
+       "exploitabilityScore" in compactRuim.metrics.cvssMetricV31[0],
+       JSON.stringify(compactRuim.metrics.ssvcV203)],
+      [["baseScore", "baseSeverity", "vectorString"], false, JSON.stringify(ruisMetrics.ssvcV203)]);
+    check("compact: metrics-compactie is idempotent",
+      JSON.stringify(compactAdvisory({ id: "CVE-2026-9100", metrics: compactRuim.metrics }).metrics),
+      JSON.stringify(compactRuim.metrics));
+    check("compact: de gecompacteerde metrics geven dezelfde ernst en vector",
+      [maxSeverity([{ id: "x", metrics: compactRuim.metrics }]),
+       impactFromCvss([{ id: "x", metrics: compactRuim.metrics }], "p").includes("remote code execution")],
+      ["CRITICAL", true]);
     // De kern van de belofte: een advisory van compacte records is byte voor
     // byte hetzelfde als van de volledige records (alleen opslag compacter).
     setAdvisories([grootCve]);
@@ -664,6 +694,23 @@ const kantEnKlaar = (async () => {
        /\.status\.error\s*\{[^}]*color:/.test(cssSrc),
        /statusEl\.style\.color/.test(src)],
       [true, true, true, false]);
+    // (e) Prestatieronde: vier paden die per toetsaanslag of per klik werk
+    // deden dat niets veranderde. Elk is een broncheck, want het verschil zit
+    // in de bedrading en niet in de uitkomst.
+    check("prestaties: kaart-invoer gaat via de debounce, niet direct naar refreshOutput",
+      /c\._descEdit = e\.target\.value;\s*\n\s*queueRefresh\(\);/.test(src), true);
+    check("prestaties: een ongewijzigde staat wordt niet opnieuw weggeschreven",
+      /if \(json === laatsteStateJson\) return;/.test(src), true);
+    check("prestaties: input en change schrijven niet twee keer dezelfde veldwaarde",
+      /if \(vorigeVeldwaarde\.has\(el\.id\) && vorigeVeldwaarde\.get\(el\.id\) === v\) return;/.test(src), true);
+    check("cache: alleen een NVD-uitkomst wordt gecachet, de CNA-terugval niet",
+      /if \(cve\._source === "NVD"\) cveCacheSet\(cveId, cve\);/.test(src), true);
+    check("geschiedenis: het tijdstempel volgt de interfacetaal",
+      /new Intl\.DateTimeFormat\(uiTaal\(\) === "en" \? "en-GB" : "nl-NL"/.test(src), true);
+    check("print: het afdrukdocument declareert de taal van de brief",
+      /<html lang="\$\{briefTaal\(\)\}"/.test(src), true);
+    check("retry: de zichtbaarheid van de knop is als testhaak uitleesbaar",
+      typeof api.retryKnopVisible, "function");
   }
 
   // ---------- 36. Parallel KEV + EPSS na de CVE-fase -------------------------
@@ -874,6 +921,192 @@ const kantEnKlaar = (async () => {
       [true, true]);
 
     sandbox.fetch = origFetch39;
+  }
+
+  // ---------- 51. Sneltoets Ctrl/Cmd+Enter en de README-splitsing ----------
+  // Twee afwerkingen uit de verbeterlijst: V7 (de belangrijkste actie van de
+  // app vraagt geen muis meer) en V8 (README.md van 75 kB naar docs/). Beide
+  // zijn bron- én gedragschecks, want het verschil zit in de bedrading.
+  {
+    // (a) V7: de handler hangt op document en vuurt alleen op Ctrl/Cmd+Enter
+    const kd = (sandbox.document.listeners.keydown || []);
+    check("sneltoets: één keydown-handler op document", kd.length, 1);
+
+    const origFetch51 = sandbox.fetch;
+    resetKevState(); clearEpssCache(); clearCveCache();
+    sandbox.sessionStorage.clear();
+    let nNvd51 = 0;
+    sandbox.fetch = async (url) => {
+      if (url.includes("services.nvd")) {
+        nNvd51++;
+        return { ok: true, json: async () => ({ vulnerabilities: [{ cve: { id: "CVE-2026-5101", descriptions: [{ lang: "en", value: "d" }] } }] }) };
+      }
+      if (url.includes("cisa.gov")) return { ok: true, json: async () => ({ vulnerabilities: [] }) };
+      if (url.includes("api.first.org")) return { ok: true, json: async () => ({ data: [] }) };
+      return { ok: true, text: async () => "", json: async () => ({}) };
+    };
+    cachedStub("#cve-input").value = "CVE-2026-5101";
+    cachedStub("#stroomschema").value = "";
+
+    // Enter zonder modifier: geen generatie
+    let voor51 = 0;
+    kd[0]({ ctrlKey: false, metaKey: false, key: "Enter", preventDefault: () => { voor51++; } });
+    await new Promise((r) => setTimeout(r, 30));
+    check("sneltoets: Enter zonder Ctrl/Cmd genereert niet",
+      [nNvd51, voor51], [0, 0]);
+
+    // Ctrl+Enter: generatie start en de standaardactie wordt tegengehouden
+    let tegen51 = 0;
+    kd[0]({ ctrlKey: true, metaKey: false, key: "Enter", preventDefault: () => { tegen51++; } });
+    await new Promise((r) => setTimeout(r, 60));
+    check("sneltoets: Ctrl+Enter genereert en houdt de standaardactie tegen",
+      [nNvd51 > 0, tegen51, getAdvisories().map((c) => c.id)],
+      [true, 1, ["CVE-2026-5101"]]);
+
+    // Cmd+Enter (macOS) doet hetzelfde, en een lopende generatie blokkeert
+    // de toets in plaats van een tweede run te starten.
+    cachedStub("#fetch-btn").disabled = true;
+    let tegen51b = 0;
+    kd[0]({ ctrlKey: false, metaKey: true, key: "Enter", preventDefault: () => { tegen51b++; } });
+    await new Promise((r) => setTimeout(r, 30));
+    cachedStub("#fetch-btn").disabled = false;
+    check("sneltoets: een lopende generatie laat de toets niets doen",
+      tegen51b, 0);
+    sandbox.fetch = origFetch51;
+
+    // (b) V8: README.md is gesplitst; docs/ bevat de vijf onderwerpen en
+    // README houdt alleen inleiding, Gebruik, de index en Bestanden.
+    const fs51 = require("fs");
+    const pad51 = require("path");
+    const wortel51 = pad51.join(__dirname, "..");
+    const lees51 = (rel) => fs51.readFileSync(pad51.join(wortel51, rel), "utf8");
+    const readme51 = lees51("README.md");
+    const docs51 = ["gebruik", "databronnen", "export", "beveiliging", "ontwikkeling"];
+    const koppen51 = readme51.split("\n").filter((r) => r.startsWith("## ")).map((r) => r.slice(3).trim());
+    check("README: alleen Gebruik, Documentatie en Bestanden als secties",
+      koppen51, ["Gebruik", "Documentatie", "Bestanden"]);
+    check("README: onder de 20 kB na de splitsing",
+      [fs51.statSync(pad51.join(wortel51, "README.md")).size < 20000,
+       fs51.statSync(pad51.join(wortel51, "README.md")).size > 3000],
+      [true, true]);
+    check("README: de index linkt alle vijf docs-bestanden",
+      docs51.map((d) => readme51.includes(`docs/${d}.md`)),
+      [true, true, true, true, true]);
+    check("docs: elk bestand bestaat, begint met een kop en linkt terug",
+      docs51.map((d) => {
+        const t = lees51(`docs/${d}.md`);
+        return t.startsWith("# ") && t.includes("../README.md") && t.length > 500;
+      }),
+      [true, true, true, true, true]);
+    // De verhuizing is tekstverplaatsing: elke sectiekop staat in precies één
+    // bestand, en de vijf bestanden samen bevatten de tweeëntwintig oude
+    // secties (4 gebruik + 6 databronnen + 5 export + 2 beveiliging + 5 ontwikkeling).
+    const alleKoppen51 = docs51.flatMap((d) =>
+      lees51(`docs/${d}.md`).split("\n").filter((r) => r.startsWith("## ")).map((r) => r.slice(3).trim()));
+    check("docs: tweeëntwintig verhuisde secties, elk precies één keer",
+      [alleKoppen51.length, new Set(alleKoppen51).size], [22, 22]);
+    check("docs: de zwaarste onderwerpen staan in hun eigen bestand",
+      [lees51("docs/export.md").includes("## paged.js in de printdialoog"),
+       lees51("docs/databronnen.md").includes("## Datapipelines"),
+       lees51("docs/beveiliging.md").includes("## Beveiliging (CSP, SRI en linkvalidatie)")],
+      [true, true, true]);
+  }
+
+  // ---------- 52. Verbeterronde V1, V3, V4, V5 en V6 ----------------------
+  // Vijf punten uit de verbeterlijst, elk met het gedrag dat ze beloven:
+  // de KEV-lijst in localStorage met 24 u TTL (V1), nummer en versie in de
+  // deellink (V3), herschreven formuleringen in de merkercontrole (V4), een
+  // JSON-export van de CVE-gegevens (V5) en een melding wanneer een
+  // afbeelding de plaatjeswacht niet haalt (V6).
+  {
+    // (a) V1: opslagplaats, sleutel en TTL in de bron.
+    check("KEV-cache: localStorage, nieuwe sleutel en een TTL van 24 uur",
+      [/const KEV_CACHE_KEY = "advisory-writer:kev-v2";/.test(src),
+       /const KEV_TTL_MS = 24 \* 60 \* 60 \* 1000;/.test(src),
+       /localStorage\.setItem\(KEV_CACHE_KEY/.test(src),
+       /sessionStorage\.setItem\(KEV_CACHE_KEY/.test(src)],
+      [true, true, true, false]);
+    // Dynamisch: een geslaagde laadbeurt schrijft de compacte vorm
+    // ([id, datum]) weg, en clearKevCache haalt hem er weer uit.
+    resetKevState();
+    const origFetch52 = sandbox.fetch;
+    sandbox.fetch = async () => ({ ok: true, json: async () => ({ vulnerabilities: [{ cveID: "CVE-2026-5201", dateAdded: "2026-02-02" }] }) });
+    await loadKev();
+    const bewaard52 = JSON.parse(sandbox.localStorage.getItem("advisory-writer:kev-v2"));
+    check("KEV-cache: de geladen feed staat compact in localStorage",
+      [Array.isArray(bewaard52.entries), bewaard52.entries[0]],
+      [true, ["CVE-2026-5201", "2026-02-02"]]);
+    clearKevCache();
+    check("KEV-cache: wissen haalt de sleutel weg en zet de toestand terug",
+      [sandbox.localStorage.getItem("advisory-writer:kev-v2"), kevState()],
+      [null, { map: null, failed: false }]);
+    sandbox.fetch = origFetch52;
+
+    // (b) V3: de deellink draagt nummer en versie mee, en de app leest ze.
+    const origLoc52 = sandbox.location;
+    const origNav52 = sandbox.navigator;
+    const urls52 = [];
+    sandbox.navigator = { clipboard: { writeText: async (t) => { urls52.push(t); } } };
+    sandbox.location = { origin: "http://localhost:8080", pathname: "/index.html", href: "http://localhost:8080/index.html" };
+    cachedStub("#cve-input").value = "CVE-2026-5201";
+    cachedStub("#advisory-ref").value = "ADV-2026-052";
+    cachedStub("#advisory-versie").value = "1.2";
+    await cachedStub("#share-btn").listeners.click[0]();
+    check("deellink: nummer en versie reizen mee in de URL",
+      urls52[0], "http://localhost:8080/index.html?cve=CVE-2026-5201&ref=ADV-2026-052&versie=1.2");
+    cachedStub("#advisory-versie").value = "1.0";
+    cachedStub("#advisory-ref").value = "";
+    await cachedStub("#share-btn").listeners.click[0]();
+    check("deellink: de standaardversie en een leeg nummer blijven weg",
+      urls52[1], "http://localhost:8080/index.html?cve=CVE-2026-5201");
+    check("deellink: de app leest ref en versie uit de URL",
+      [/urlParams\.get\("ref"\)/.test(src), /urlParams\.get\("versie"\)/.test(src)],
+      [true, true]);
+    sandbox.location = origLoc52;
+    sandbox.navigator = origNav52;
+
+    // (c) V4: de merkercontrole accepteert herschreven formuleringen en
+    // telt een ontkenning niet als bevestiging.
+    check("controle: bevatEenVan is hoofdletterongevoelig en stript de ontkenning",
+      [bevatEenVan("Wordt ACTIEF GEËXPLOITEERD", CONTROLE_ALTERNATIEVEN.kevActief),
+       bevatEenVan("Er is geen actief misbruik gemeld", CONTROLE_ALTERNATIEVEN.kevActief, CONTROLE_ALTERNATIEVEN.kevGeen)],
+      [true, false]);
+    setAdvisories([{ id: "CVE-2026-5202" }]);
+    setKevMap(new Map([["CVE-2026-5202", { cveID: "CVE-2026-5202", dateAdded: "2026-01-01" }]]));
+    cachedStub("#impact").value = "i";
+    cachedStub("#handelingsperspectieven").value = "h";
+    cachedStub("#stroomschema").value = "";
+    cachedStub("#advisory-ref").value = "";
+    cachedStub("#advisory-versie").value = "1.0";
+    setLastMarkdown("Deze kwetsbaarheid wordt actief geëxploiteerd.");
+    check("controle: een herschreven misbruikzin geldt als vermelding",
+      controleerAdvisory().fouten.some((f) => f.includes("actief misbruik")), false);
+    setLastMarkdown("Er is geen actief misbruik gemeld.");
+    check("controle: een ontkenning geldt niet als bevestiging",
+      controleerAdvisory().fouten.some((f) => f.includes("actief misbruik")), true);
+    resetKevState();
+    setAdvisories([]);
+    setLastMarkdown("");
+
+    // (d) V5: de JSON-exportknop staat in de pagina en is bedraad.
+    check("JSON-export: knop in index.html en handler in app.js",
+      [/id="json-btn"/.test(htmlSrc),
+       /gegenereerd: new Date\(\)\.toISOString\(\)/.test(src),
+       /a\.download = `\$\{bestandsBasis\(\)\}\.json`/.test(src)],
+      [true, true, true]);
+    check("JSON-export: de knop is in beide talen vertaald",
+      [!!T("knop.json"), !!UI_TEKSTEN.en["knop.json"]], [true, true]);
+
+    // (e) V6: de plaatjeswacht meldt een verstreken cap in plaats van hem
+    // stil te laten passeren.
+    check("plaatjeswacht: de helper geeft 'klaar' of 'traag' terug en beide routes melden het",
+      [/resolve\("klaar"\)/.test(src), /resolve\("traag"\)/.test(src),
+       /pdf\.print-plaatje-traag/.test(src), /pdf\.h2c-plaatje-traag/.test(src)],
+      [true, true, true, true]);
+    check("plaatjeswacht: zonder beelden meteen klaar",
+      await wachtOpPlaatjes({ images: [] }), "klaar");
+    check("plaatjeswacht: een beeld dat niet laadt levert 'traag'",
+      await wachtOpPlaatjes({ images: [{ complete: false, addEventListener: noop }] }, 20), "traag");
   }
 
 })();

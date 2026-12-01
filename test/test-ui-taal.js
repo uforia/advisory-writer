@@ -23,7 +23,7 @@ const {
   setAdvisories, buildMarkdown, captureFields, setKevMap, resetKevState,
   exportPdfPrinten, setLastMarkdown, kiesBeschrijving, taalVoorkeur,
   uiTaal, T, vertaalUi, cveStatus, renderCveCards, statusT, herhaalStatus,
-  briefTaal, B, BRIEF_TEKSTEN,
+  briefTaal, BRIEF_TEKSTEN,
   nlDate, briefDatum, kaartDatum, datumNaarTekst,
   regelDiff, diffDoel, controleerAdvisory, verversKevEpss,
   historyPush, historyClearAll,

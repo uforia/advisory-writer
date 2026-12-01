@@ -124,6 +124,12 @@ const sandbox = {
   document: {
     querySelector: (sel) => cachedStub(sel),
     getElementById: (id) => cachedStub("#" + id),
+    // De app hangt de Ctrl/Cmd+Enter-sneltoets op document (V7). De stub
+    // bewaart de handlers, zodat een test de toets kan nabootsen met een
+    // namaak-event; zonder deze methode zou app.js bij het laden al
+    // struikelen en faalde elk UI-testbestand.
+    listeners: {},
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
     // createElement geeft een iframe een contentWindow: de printdialoog-
     // terugval van de html2canvas-tests schrijft naar en print op het
     // iframe-document (alles genotuleerd of noop, geen echte afdruk).
