@@ -13,6 +13,9 @@
        html2canvas-pro (raster van de preview), en de printdialoog kaal
        of met paged.js. Elke route valt terug op de printdialoog als zijn
        CDN-bibliotheek ontbreekt of faalt.
+     - Daarnaast een Word-export (.docx) die het pakket zelf samenstelt:
+       een store-only ZIP met de acht XML-delen, dus zonder extra CDN en
+       met selecteerbare tekst.
      - Drie taalkeuzes: CVE-beschrijvingen, interface en brief.
 
    Opbouw van dit bestand: DOM-referenties, woordenboeken (UI_TEKSTEN,
@@ -57,6 +60,7 @@ const downloadBtn = $("#download-btn");
 const jsonBtn = $("#json-btn");
 const pdfBtn = $("#pdf-btn");
 const pdfOpmaakBtn = $("#pdf-opmaak");
+const docxBtn = $("#docx-btn");
 const pdfPrintInput = $("#pdf-print");
 const disclaimerStatusEl = $("#disclaimer-status");
 const statusEl = $("#status");
@@ -235,6 +239,8 @@ const UI_TEKSTEN = {
     "knop.pdf.title": "Download de advisory als PDF-bestand (jsPDF); vink „PDF via printdialoog” aan voor de browserprintdialoog met alle HTML-opmaak",
     "knop.pdfopmaak": "PDF met opmaak",
     "knop.pdfopmaak.title": "Download de advisory als PDF met alle HTML-opmaak (tabelkaders, badges en het stroomschema-beeld): html2canvas-pro fotografeert de preview als raster. Tekst is dan niet selecteerbaar; ontbreekt de CDN of faalt het tekenen, dan opent de printdialoog",
+    "knop.docx": "Word exporteren",
+    "knop.docx.title": "Download de advisory als Word-document (.docx): koppen, opsommingen en de CVSS-tabel als echte Word-elementen, dus selecteerbaar en bewerkbaar. Het stroomschema staat als bijschrift met URL, want een extern plaatje wordt niet ingesloten",
     "vink.print": "PDF via printdialoog",
     "vink.print.title": "Genereer de PDF via de browserprintdialoog in plaats van de ingebouwde jsPDF-download (bijv. om vooraf te kijken of de opmaak klopt)",
     "knop.deellink": "Deellink kopiëren",
@@ -331,6 +337,8 @@ const UI_TEKSTEN = {
     "pdf.print-plaatje-traag": "Afdruk gestart, maar een afbeelding kwam niet binnen 3 seconden binnen; die staat als lege vlek in de afdruk.",
     "pdf.h2c-fout": "html2canvas-export mislukt; printdialoog als terugval.",
     "pdf.h2c-tehoog": "De advisory is te lang voor één canvasfoto; de printdialoog is geopend en levert dezelfde opmaak met selecteerbare tekst.",
+    "docx.klaar": "Word-document gedownload (.docx).",
+    "docx.fout": "Word-export mislukt; gebruik de .md-download of een van de PDF-routes.",
     "diff.kop": "Verschil met {label}: {weg} regel(s) weg, {bij} regel(s) bij",
     "diff.gelijk": "Geen verschillen: de tekst op het scherm is gelijk aan deze geschiedenisregel.",
     "diff.klaar": "Verschil getoond: {weg} regel(s) weg, {bij} regel(s) bij.",
@@ -416,6 +424,8 @@ const UI_TEKSTEN = {
     "knop.pdf.title": "Download the advisory as a PDF file (jsPDF); tick “PDF via print dialog” for the browser print dialog with all HTML formatting",
     "knop.pdfopmaak": "Formatted PDF",
     "knop.pdfopmaak.title": "Download the advisory as a PDF with all HTML formatting (table borders, badges and the flowchart image): html2canvas-pro photographs the preview as a raster. Text is then not selectable; if the CDN is missing or drawing fails, the print dialog opens",
+    "knop.docx": "Export Word",
+    "knop.docx.title": "Download the advisory as a Word document (.docx): headings, lists and the CVSS table as real Word elements, so selectable and editable. The flowchart appears as a caption with URL, because an external image is not embedded",
     "vink.print": "PDF via print dialog",
     "vink.print.title": "Generate the PDF via the browser print dialog instead of the built-in jsPDF download (e.g. to check the formatting first)",
     "knop.deellink": "Copy share link",
@@ -512,6 +522,8 @@ const UI_TEKSTEN = {
     "pdf.print-plaatje-traag": "Print started, but an image did not arrive within 3 seconds; it appears as a blank patch in the print.",
     "pdf.h2c-fout": "html2canvas export failed; print dialog as fallback.",
     "pdf.h2c-tehoog": "The advisory is too long for a single canvas capture; the print dialog has been opened and delivers the same formatting with selectable text.",
+    "docx.klaar": "Word document downloaded (.docx).",
+    "docx.fout": "Word export failed; use the .md download or one of the PDF routes.",
     "diff.kop": "Difference from {label}: {weg} line(s) removed, {bij} line(s) added",
     "diff.gelijk": "No differences: the text on screen equals this history entry.",
     "diff.klaar": "Difference shown: {weg} line(s) removed, {bij} line(s) added.",
@@ -597,7 +609,9 @@ const BRIEF_TEKSTEN = {
     "tech.mislukt": "de gegevens konden niet worden opgehaald (NVD en CVE Program API niet bereikbaar of onbekend nummer) \u2014 controleer het nummer en genereer opnieuw.",
     "tech.type": "Type:", "tech.geraakt": "Geraakt:",
     "tech.cvsskop": "**CVSS-scores per kwetsbaarheid:**",
-    "tech.cvsslet": "*Let op: voor {id} is alleen CVSS {versie} beschikbaar: score **{score} ({ernst})***",
+    // Sluit alleen het vetpaar: de cursivering wordt pas door de aanroeper
+    // gesloten, zodat ook de vector nog binnen de cursieve regel valt.
+    "tech.cvsslet": "*Let op: voor {id} is alleen CVSS {versie} beschikbaar: score **{score} ({ernst})**",
     "tech.aanvullend": "**Aanvullende informatie:**",
     "tech.geenref": "- (geen referenties gevonden)",
     "distr.kop": "**Distributeurtrackers (controleer de pakketstatus per distributie):**",
@@ -651,7 +665,7 @@ const BRIEF_TEKSTEN = {
     "tech.mislukt": "the data could not be fetched (NVD and CVE Program API unreachable or unknown number) \u2014 check the number and generate again.",
     "tech.type": "Type:", "tech.geraakt": "Affected:",
     "tech.cvsskop": "**CVSS scores per vulnerability:**",
-    "tech.cvsslet": "*Note: for {id} only CVSS {versie} is available: score **{score} ({ernst})***",
+    "tech.cvsslet": "*Note: for {id} only CVSS {versie} is available: score **{score} ({ernst})**",
     "tech.aanvullend": "**Additional information:**",
     "tech.geenref": "- (no references found)",
     "distr.kop": "**Distributor trackers (check the package status per distribution):**",
@@ -2381,10 +2395,17 @@ function mdToHtml(md) {
   const koppel = (tekst, url) => (hrefToegestaan(url)
     ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${tekst}</a>`
     : tekst);
+  // Ook de underscorevorm (__vet__, _cursief_). Die wordt alleen herkend op
+  // een woordgrens: een underscore midden in een woord is een naam
+  // (snake_case, een bestandsnaam, een CVE-veld) en geen opmaak. CommonMark
+  // schrijft die grens ook voor, en zonder haar zou "snake_case_naam"
+  // halverwege schuin worden gezet.
   const inline = (s) => s
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, "$1<strong>$2</strong>")
+    .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, "$1<em>$2</em>")
     // Afbeelding vóór de koppeling: ![alt](url) deelt de syntaxis met
     // [tekst](url). De HTML-escaping (esc draait vóór inline) garandeert
     // dat de src hier geen quotes bevat die uit het src-attribuut breken.
@@ -2676,6 +2697,7 @@ function historyRestore(key) {
   copyBtn.disabled = downloadBtn.disabled = pdfBtn.disabled = false;
   if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = false;
   if (jsonBtn) jsonBtn.disabled = false;
+  if (docxBtn) docxBtn.disabled = false;
   if (e.cves && e.cves.length) {
     cveInput.value = e.cves.join("\n");
     saveField(cveInput);
@@ -2996,6 +3018,7 @@ function restoreState() {
   copyBtn.disabled = downloadBtn.disabled = pdfBtn.disabled = false;
   if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = false;
   if (jsonBtn) jsonBtn.disabled = false;
+  if (docxBtn) docxBtn.disabled = false;
   statusT("state.hersteld");
   // KEV en EPSS op de achtergrond bijladen als die gegevens ontbreken
   // (dezelfde route als in generate()). Twee losse .then-callbacks bouwden
@@ -3185,6 +3208,7 @@ async function generate() {
   pdfBtn.disabled = true;
   if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = true;
   if (jsonBtn) jsonBtn.disabled = true;
+  if (docxBtn) docxBtn.disabled = true;
   try {
     await generateUitvoeren(ids, genegeerd);
   } catch (e) {
@@ -3209,6 +3233,7 @@ async function generate() {
     pdfBtn.disabled = false;
     if (pdfOpmaakBtn) pdfOpmaakBtn.disabled = false;
     if (jsonBtn) jsonBtn.disabled = false;
+    if (docxBtn) docxBtn.disabled = false;
   }
 }
 
@@ -3558,19 +3583,30 @@ li { margin: 2px 0; }
 // en geen HTML op, dus de opmaak moet eruit en de rol bepaalt het lettertype
 // in exportPdfJsPdf(). Markdown-koppelingen worden "tekst (url)", tabelrijen
 // worden "cel | cel", scheidsrijen, lege regels en hr vallen weg.
-function pdfRegels(md) {
-  const kaal = (s) => s
+// Inline-markdown kaal maken voor de tekstexports (jsPDF en Word): opmaak-
+// tekens eruit, koppelingen als "tekst (url)", afbeeldingen als
+// "bijschrift: url". Eén helper voor beide routes, zodat ze niet uit elkaar
+// kunnen lopen. Afbeelding vóór de koppeling: geen van beide routes kan een
+// extern plaatje laden, dus "![bijschrift](url)" wordt "bijschrift: url"
+// (kaal bijschrift laat alleen de URL over).
+function mdKaal(s) {
+  return String(s)
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*]+)\*/g, "$1")
-    // Afbeelding vóór de koppeling: de tekstexport kan geen extern plaatje
-    // laden, dus "![bijschrift](url)" wordt "bijschrift: url" (kaal bijschrift
-    // laat alleen de URL over).
+    // Underscore-opmaak, met dezelfde woordgrens als in mdToHtml en
+    // docxOpmaak; zonder die grens zou "snake_case" hier half verdwijnen.
+    .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, "$1$2")
+    .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, "$1$2")
     .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (mm, a, u) => (a ? `${a}: ${u}` : u))
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
     .replace(/<br\s*\/?>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function pdfRegels(md) {
+  const kaal = mdKaal;
   const out = [];
   for (const row of String(md).split("\n")) {
     const t = row.trim();
@@ -4135,6 +4171,401 @@ if (pdfOpmaakBtn) {
   });
 }
 
+// --- Word-export (.docx) --------------------------------------------------
+// Vierde uitvoerroute naast de drie PDF-routes: een echt Word-document met
+// koppen, opsommingen en de CVSS-tabel als Word-elementen. Geen extra CDN en
+// geen library: een .docx is een ZIP met XML erin, en sinds de app de
+// markdown al naar regels ontleedt (pdfRegels) is de rest boekhouding. De
+// ZIP wordt store-only geschreven (methode 0, geen deflate): het document is
+// klein, de compressie wint hier weinig en een eigen deflate-implementatie
+// zou een foutbron van jewelste zijn. Word, LibreOffice en Pages openen een
+// store-only ZIP zonder morren.
+
+// CRC32-tabel lui opbouwen: de export gebeurt één keer per klik, dus de
+// 256 invoer kost niets en de tabel hoeft niet in het geheugen te staan als
+// er nooit geëxporteerd wordt.
+let crcTabel = null;
+function crc32(bytes) {
+  if (!crcTabel) {
+    crcTabel = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTabel[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = crcTabel[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// UTF-8 zonder TextEncoder: die bestaat niet in elke omgeving (en niet in de
+// vm-sandbox van de suite), en de omweg via encodeURIComponent is lelijker
+// dan de vier regels hieronder. for...of loopt over code points, dus een
+// emoji of een accent komt goed door.
+function utf8Bytes(s) {
+  const out = [];
+  for (const ch of String(s)) {
+    const c = ch.codePointAt(0);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return new Uint8Array(out);
+}
+
+// ZIP met alleen opgeslagen bestanden. bestanden = [{ naam, data: Uint8Array }].
+// De drie blokken zijn de lokale kop per bestand, de centrale map en het
+// end-of-central-directory-record; de veldvolgorde staat in de ZIP-specificatie
+// (PKWARE APPNOTE 4.3.6 en verder) en is hier niet te herschikken.
+function zipStore(bestanden) {
+  const u16 = (n) => [n & 255, (n >>> 8) & 255];
+  const u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  const delen = [];
+  const centraal = [];
+  let offset = 0;
+  for (const b of bestanden) {
+    const naam = utf8Bytes(b.naam);
+    const crc = crc32(b.data);
+    const kop = [
+      ...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
+      ...u32(crc), ...u32(b.data.length), ...u32(b.data.length),
+      ...u16(naam.length), ...u16(0),
+    ];
+    delen.push(new Uint8Array(kop), naam, b.data);
+    centraal.push({ naam, crc, lengte: b.data.length, offset });
+    offset += kop.length + naam.length + b.data.length;
+  }
+  const cdStart = offset;
+  for (const c of centraal) {
+    const kop = [
+      ...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
+      ...u32(c.crc), ...u32(c.lengte), ...u32(c.lengte),
+      ...u16(c.naam.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0),
+      ...u32(0), ...u32(c.offset),
+    ];
+    delen.push(new Uint8Array(kop), c.naam);
+    offset += kop.length + c.naam.length;
+  }
+  delen.push(new Uint8Array([
+    ...u32(0x06054b50), ...u16(0), ...u16(0),
+    ...u16(centraal.length), ...u16(centraal.length),
+    ...u32(offset - cdStart), ...u32(cdStart), ...u16(0),
+  ]));
+  const totaal = delen.reduce((n, d) => n + d.length, 0);
+  const uit = new Uint8Array(totaal);
+  let p = 0;
+  for (const d of delen) { uit.set(d, p); p += d.length; }
+  return uit;
+}
+
+// XML-escaping voor de documentdelen. Stuurtekens onder 0x20 (behalve tab en
+// regeleinde) zijn in XML 1.0 verboden en laten Word het bestand weigeren;
+// ze komen niet uit de brief maar kunnen via een geplakte CVE-beschrijving
+// binnenkomen.
+function xmlEsc(s) {
+  return String(s)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// Registry van externe koppelingen voor één document. Een hyperlink in OOXML
+// bestaat uit twee helften: een w:hyperlink met een relatie-id in het
+// document, en een Relationship met TargetMode="External" in
+// word/_rels/document.xml.rels. De teller begint bij 3 omdat rId1 en rId2 in
+// dat relatiebestand al door styles.xml en numbering.xml bezet zijn.
+function docxLinks() {
+  const volgorde = [];
+  const ids = new Map();
+  return {
+    id(url) {
+      const sleutel = String(url);
+      if (!ids.has(sleutel)) {
+        ids.set(sleutel, `rId${ids.size + 3}`);
+        volgorde.push(sleutel);
+      }
+      return ids.get(sleutel);
+    },
+    lijst: () => volgorde.map((url) => ({ id: ids.get(url), url })),
+  };
+}
+
+// Inline-opmaak naar Word-runs: **vet**, *cursief* en `code` worden eigen
+// runs, de rest is gewone tekst. Koppelingen worden een run met een url, die
+// docxRunXml in een w:hyperlink wikkelt; afbeeldingen worden "bijschrift:
+// url" met de url als koppeling (dezelfde omzetting als de jsPDF-route, maar
+// hier klikbaar). Kale URL's worden ook gekoppeld: de referentielijst en de
+// distributeurtrackers bestaan daar volledig uit.
+// De opmaakset is precies die van mdToHtml (één asterisk cursief, twee vet,
+// backtick code), maar de ontleding gaat in twee fasen: eerst koppelingen en
+// afbeeldingen, daarna de inline-opmaak via docxOpmaak(). Die tweede fase
+// werkt met merktekens in drie passes, en dat is nodig voor geneste opmaak.
+// De CVSS-toelichting bij een oudere CVE is *Let op: **9.8 (Kritiek)***, en
+// één gecombineerde regex at daar de eerste asterisk van het vetpaar op,
+// waarna er losse sterretjes in het Word-document stonden.
+function docxOpmaak(tekst) {
+  const bewaard = [];
+  const bewaar = (t, vlag) => {
+    bewaard.push({ tekst: t, ...vlag });
+    return `\u0000${bewaard.length - 1}\u0000`;
+  };
+  // Code eerst, dan vet, dan cursief: dezelfde volgorde als mdToHtml, zodat
+  // de preview en het Word-document dezelfde tekst zien. Na de vetpass staat
+  // er een merkteken zonder asterisken, dus kan de cursiefpass daar gewoon
+  // omheen lopen.
+  const metMerk = String(tekst)
+    .replace(/`([^`]+)`/g, (mm, t) => bewaar(t, { code: true }))
+    .replace(/\*\*([^*]+)\*\*/g, (mm, t) => bewaar(t, { vet: true }))
+    .replace(/\*([^*]+)\*/g, (mm, t) => bewaar(t, { cursief: true }))
+    // De underscorevorm, met dezelfde woordgrens als in mdToHtml: een
+    // underscore midden in een woord is een naam en geen opmaak. Het teken
+    // vóór de opening blijft staan (het is meestal een spatie).
+    .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, (mm, voor, t) => voor + bewaar(t, { vet: true }))
+    .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, (mm, voor, t) => voor + bewaar(t, { cursief: true }));
+  const uit = [];
+  // Merktekens weer uitpakken en de vlaggen samenvoegen: vet binnen cursief
+  // blijft dan beide, wat bij een enkelvoudige pass onmogelijk was.
+  const pak = (stuk, vlaggen) => {
+    for (const d of stuk.split(/(\u0000\d+\u0000)/)) {
+      if (!d) continue;
+      const merk = d.match(/^\u0000(\d+)\u0000$/);
+      if (!merk) { uit.push({ tekst: d, ...vlaggen }); continue; }
+      const binnen = bewaard[Number(merk[1])];
+      const samen = { ...vlaggen };
+      for (const k of ["vet", "cursief", "code"]) if (binnen[k]) samen[k] = true;
+      pak(binnen.tekst, samen);
+    }
+  };
+  pak(metMerk, {});
+  return uit;
+}
+
+function docxRuns(tekst) {
+  const bron = String(tekst).replace(/<br\s*\/?>/g, " ");
+  const runs = [];
+  const voeg = (t, extra) => {
+    if (!t) return;
+    runs.push(extra ? { tekst: t, ...extra } : { tekst: t });
+  };
+  const re = /!\[([^\]]*)\]\(([^)]+)\)|\[([^\]]+)\]\(([^)]+)\)/g;
+  let laatste = 0;
+  let m;
+  while ((m = re.exec(bron))) {
+    if (m.index > laatste) voeg(bron.slice(laatste, m.index));
+    if (m[2] !== undefined) {
+      if (m[1]) voeg(`${m[1]}: `);
+      voeg(m[2], { url: m[2] });
+    } else if (m[3] !== undefined) {
+      voeg(m[3], { url: m[4] });
+    }
+    laatste = m.index + m[0].length;
+  }
+  if (laatste < bron.length) voeg(bron.slice(laatste));
+  // Tweede fase: inline-opmaak en kale URL's op de overgebleven tekst. Een
+  // run die al opmaak draagt blijft zoals hij is: een URL in een codeblok
+  // hoort geen koppeling te worden.
+  const uit = [];
+  for (const r of runs) {
+    if (r.url) { uit.push(r); continue; }
+    for (const d of docxOpmaak(r.tekst)) {
+      if (d.vet || d.cursief || d.code) { uit.push(d); continue; }
+      for (const stuk of d.tekst.split(/(https?:\/\/[^\s<>()]+)/)) {
+        if (!stuk) continue;
+        uit.push(/^https?:\/\//.test(stuk) ? { tekst: stuk, url: stuk } : { tekst: stuk });
+      }
+    }
+  }
+  return uit.length ? uit : [{ tekst: "" }];
+}
+
+// Eén run. Een run met een url gaat in een w:hyperlink; de relatie-id komt
+// uit de registry van buildDocx, zodat elke URL precies één relatie krijgt en
+// dezelfde URL twee keer naar dezelfde id wijst.
+const docxRunXml = (r, links) => {
+  // Opmaakvlaggen stapelen: een run kan vet én cursief zijn (vet binnen een
+  // cursieve regel, zoals in de CVSS-toelichting). Code en koppeling sluiten
+  // de andere vlaggen uit; die komen uit een eigen tak van de ontleding.
+  let rpr = "";
+  if (r.code) rpr = '<w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/></w:rPr>';
+  else if (r.url) rpr = '<w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr>';
+  else if (r.vet || r.cursief) rpr = `<w:rPr>${r.vet ? "<w:b/>" : ""}${r.cursief ? "<w:i/>" : ""}</w:rPr>`;
+  const run = `<w:r>${rpr}<w:t xml:space="preserve">${xmlEsc(r.tekst)}</w:t></w:r>`;
+  return r.url && links ? `<w:hyperlink r:id="${links.id(r.url)}" w:history="1">${run}</w:hyperlink>` : run;
+};
+
+const docxAlinea = (tekst, stijl, extraPPr = "", links = null) =>
+  `<w:p><w:pPr>${stijl ? `<w:pStyle w:val="${stijl}"/>` : ""}${extraPPr}</w:pPr>` +
+  `${docxRuns(tekst).map((r) => docxRunXml(r, links)).join("")}</w:p>`;
+
+const docxKop = (niveau, tekst, links) => docxAlinea(tekst, `Kop${niveau}`, "", links);
+
+// Opsomming met een echte Word-lijst (numPr verwijst naar de bullet-definitie
+// in numbering.xml), niet naar een bullet-teken in de tekst: dan blijft de
+// lijst in Word een lijst, met de inspringing die erbij hoort.
+const docxBullet = (tekst, links) =>
+  docxAlinea(tekst, "Lijst", '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>', links);
+
+// Tabel als echte w:tbl met randen; de eerste rij is de kopregel (vet,
+// lichtblauw, zoals de printstijl). Kolombreedtes blijven auto: Word rekent
+// ze zelf uit op de paginabreedte, wat bij twee kolommen (CVE, CVSS) het
+// beste resultaat geeft.
+function docxTabel(rijen, links) {
+  if (!rijen.length) return "";
+  const rand = '<w:tblBorders>' + ["top", "left", "bottom", "right", "insideH", "insideV"]
+    .map((z) => `<w:${z} w:val="single" w:sz="4" w:space="0" w:color="999999"/>`).join("") + "</w:tblBorders>";
+  const cel = (tekst, kop) =>
+    `<w:tc><w:tcPr>${kop ? '<w:shd w:val="clear" w:fill="E0F2FE"/>' : ""}</w:tcPr>` +
+    `${docxAlinea(tekst, kop ? "KopTabel" : null, "", links)}</w:tc>`;
+  const body = rijen.map((cellen, i) =>
+    `<w:tr>${cellen.map((c) => cel(c, i === 0)).join("")}</w:tr>`).join("");
+  return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>${rand}</w:tblPr>${body}</w:tbl>`;
+}
+
+// De acht delen van een minimaal .docx-pakket (het inhoudstype-overzicht,
+// twee relatiebestanden, het document zelf, stijlen, nummering en de twee
+// eigenschappen-bestanden). De relatie-IDS zijn lokaal per relatiebestand,
+// dus rId1 in _rels/.rels en rId1 in word/_rels/document.xml.rels wijzen
+// naar verschillende dingen; dat is geen fout maar het OPC-model.
+function docxPakket(documentXml, titel, links = []) {
+  const nu = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const kop = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  return [
+    { naam: "[Content_Types].xml", xml: kop +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
+      '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' +
+      '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
+      '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
+      "</Types>" },
+    { naam: "_rels/.rels", xml: kop +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
+      "</Relationships>" },
+    { naam: "word/document.xml", xml: documentXml },
+    { naam: "word/_rels/document.xml.rels", xml: kop +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' +
+      // Externe koppelingen: TargetMode="External" is wat een ZIP-lezer
+      // vertelt dat het doel geen deel van het pakket is. Zonder deze
+      // relaties verwijst w:hyperlink naar een id dat niet bestaat en toont
+      // Word de link als platte tekst (of weigert het bestand).
+      links.map((l) => `<Relationship Id="${l.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${xmlEsc(l.url)}" TargetMode="External"/>`).join("") +
+      "</Relationships>" },
+    { naam: "word/styles.xml", xml: kop +
+      `<w:styles ${W}>` +
+      '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>' +
+      '<w:style w:type="paragraph" w:default="1" w:styleId="Normaal"><w:name w:val="Normal"/></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Kop1"><w:name w:val="heading 1"/><w:basedOn w:val="Normaal"/><w:pPr><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Kop2"><w:name w:val="heading 2"/><w:basedOn w:val="Normaal"/><w:pPr><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="25"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Kop3"><w:name w:val="heading 3"/><w:basedOn w:val="Normaal"/><w:pPr><w:spacing w:before="160" w:after="60"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Kop4"><w:name w:val="heading 4"/><w:basedOn w:val="Normaal"/><w:pPr><w:spacing w:before="140" w:after="60"/><w:outlineLvl w:val="3"/></w:pPr><w:rPr><w:b/><w:i/><w:sz w:val="22"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Lijst"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normaal"/><w:pPr><w:spacing w:after="40"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="KopTabel"><w:name w:val="Table Header"/><w:basedOn w:val="Normaal"/><w:rPr><w:b/></w:rPr></w:style>' +
+      // Tekenstijl voor koppelingen: docxRunXml zet w:rStyle op elke run met
+      // een url. Zonder deze stijl is de link wel klikbaar maar niet te
+      // onderscheiden van gewone tekst.
+      '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>' +
+      "</w:styles>" },
+    { naam: "word/numbering.xml", xml: kop +
+      `<w:numbering ${W}>` +
+      '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/>' +
+      '<w:lvlText w:val="\u2022"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>' +
+      '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' +
+      "</w:numbering>" },
+    { naam: "docProps/core.xml", xml: kop +
+      '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" ' +
+      'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" ' +
+      'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+      `<dc:title>${xmlEsc(titel)}</dc:title><dc:creator>Advisory Writer</dc:creator>` +
+      `<cp:lastModifiedBy>Advisory Writer</cp:lastModifiedBy>` +
+      `<dcterms:created xsi:type="dcterms:W3CDTF">${nu}</dcterms:created>` +
+      `<dcterms:modified xsi:type="dcterms:W3CDTF">${nu}</dcterms:modified>` +
+      "</cp:coreProperties>" },
+    { naam: "docProps/app.xml", xml: kop +
+      '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">' +
+      "<Application>Advisory Writer</Application></Properties>" },
+  ];
+}
+
+// Markdown naar een .docx als Uint8Array. De ontleding volgt pdfRegels:
+// koppen, opsommingen, tabelrijen en gewone alinea's; lege regels, --- en de
+// scheidsrij van een tabel vallen weg. Een tabel wordt pas gesloten als er
+// een niet-tabelregel komt, zodat aansluitende | regels één tabel worden.
+function buildDocx(md) {
+  const body = [];
+  const links = docxLinks(); // verzamelt de externe koppelingen van dit document
+  let tabel = null;
+  const sluitTabel = () => {
+    if (!tabel) return;
+    body.push(docxTabel(tabel, links));
+    tabel = null;
+  };
+  for (const rauw of String(md).split("\n")) {
+    const t = rauw.trim();
+    if (!t) { sluitTabel(); continue; }
+    if (/^\|/.test(t)) {
+      if (/^[\s:|-]+$/.test(t)) continue; // scheidsrij
+      if (!tabel) tabel = [];
+      tabel.push(t.split("|").slice(1, -1).map((c) => c.trim()));
+      continue;
+    }
+    sluitTabel();
+    let m;
+    if ((m = t.match(/^(#{1,4})\s+(.*)/))) { body.push(docxKop(m[1].length, m[2], links)); continue; }
+    if (/^- /.test(t)) { body.push(docxBullet(t.slice(2), links)); continue; }
+    if (/^---+$/.test(t)) continue;
+    body.push(docxAlinea(t, null, "", links));
+  }
+  sluitTabel();
+  // xmlns:r is niet optioneel: w:hyperlink draagt r:id, en een prefix die
+  // niet op het document-element is gedeclareerd maakt de XML niet
+  // welgevormd. Word weigert dan het hele bestand met "No namespace
+  // defined for r" in plaats van alleen de koppeling te negeren.
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    `<w:document ${W}><w:body>${body.join("")}` +
+    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
+    '<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="709" w:footer="709"/>' +
+    "</w:sectPr></w:body></w:document>";
+  const titel = refInput.value.trim() || titleInput.value.trim() || "advisory";
+  const bestanden = docxPakket(documentXml, titel, links.lijst())
+    .map((b) => ({ naam: b.naam, data: utf8Bytes(b.xml) }));
+  return zipStore(bestanden);
+}
+
+function exportDocx() {
+  if (!lastMarkdown) return;
+  try {
+    const bytes = buildDocx(lastMarkdown);
+    const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${bestandsBasis()}.docx`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    statusT("docx.klaar");
+    historyPush(); // een Word-export telt net als de andere routes als versie
+  } catch (e) {
+    // Geen terugvalroute: de .md-download en de drie PDF-routes staan er
+    // altijd naast. Wel een melding, want een stille mislukking is hier
+    // precies verkeerd (de gebruiker denkt dat hij een bestand heeft).
+    console.error("Advisory Writer: Word-export mislukt", e);
+    statusT("docx.fout", null, true);
+  }
+}
+
+if (docxBtn) docxBtn.addEventListener("click", exportDocx);
+
 // De tabs zijn toggle-knoppen: naast de class wordt ook aria-pressed gezet,
 // zodat een schermlezer meldt welke weergave actief is.
 $("#tab-preview").addEventListener("click", () => {
@@ -4223,6 +4654,7 @@ if (typeof globalThis !== "undefined" && globalThis.__ADVISORY_WRITER_TEST__) {
     clearKevCache, wachtOpPlaatjes,
     kiesBeschrijving, UI_TEKSTEN,
     pdfRegels, pdfRoute, pdfKoptekst, bestandsBasis, exportPdfJsPdf, captureFields,
+    mdKaal, crc32, utf8Bytes, zipStore, xmlEsc, docxOpmaak, docxRuns, buildDocx, docxPakket, exportDocx,
     stroomRegelTekst, stroomWaarschuwing, toonStroomStatus, html2canvasKlaar,
     exportPdfMetOpmaak, exportPdfPrinten, setStatus,
     uiTaal, T, vertaalUi, statusT, herhaalStatus, renderCveCards, ernstLabel,

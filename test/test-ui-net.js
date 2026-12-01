@@ -24,6 +24,7 @@ const {
   maxSeverity, impactFromCvss,
   clearKevCache, wachtOpPlaatjes, controleerAdvisory, bevatEenVan,
   CONTROLE_ALTERNATIEVEN, setKevMap, T, UI_TEKSTEN,
+  crc32, utf8Bytes, zipStore, xmlEsc, docxRuns, mdKaal, buildDocx, exportDocx,
 } = api;
 
 cachedStub("#prioriteit-select").value = "auto";
@@ -179,13 +180,13 @@ const kantEnKlaar = (async () => {
   setLastMarkdown("");
   {
     // (a) elke console-oproep in app.js begint met het app-prefix. De teller
-    // is expliciet: vier foutpaden (genereren, verversen van KEV/EPSS, jsPDF,
-    // html2canvas) en die vier moeten stuk voor stuk het prefix dragen.
+    // is expliciet: vijf foutpaden (genereren, verversen van KEV/EPSS, jsPDF,
+    // html2canvas, docx) en die vijf moeten stuk voor stuk het prefix dragen.
     const foutLogs = src.match(/console\.error\("[^"]*"/g) || [];
     check("console: elk foutpad draagt het Advisory Writer-prefix", [
       foutLogs.length,
       foutLogs.every((m) => m.startsWith('console.error("Advisory Writer:')),
-    ], [4, true]);
+    ], [5, true]);
 
     // (b) het labelveld mag ontbreken zonder dat de init van de app kraakt.
     check("histLabel: ontbreekt het veld, dan kraakt de bedrading niet", [
@@ -999,12 +1000,13 @@ const kantEnKlaar = (async () => {
       }),
       [true, true, true, true, true]);
     // De verhuizing is tekstverplaatsing: elke sectiekop staat in precies één
-    // bestand, en de vijf bestanden samen bevatten de tweeëntwintig oude
-    // secties (4 gebruik + 6 databronnen + 5 export + 2 beveiliging + 5 ontwikkeling).
+    // bestand. De vijf bestanden samen bevatten de oorspronkelijke
+    // tweeëntwintig secties (4 gebruik + 6 databronnen + 5 export +
+    // 2 beveiliging + 5 ontwikkeling) plus de later toegevoegde Word-export.
     const alleKoppen51 = docs51.flatMap((d) =>
       lees51(`docs/${d}.md`).split("\n").filter((r) => r.startsWith("## ")).map((r) => r.slice(3).trim()));
-    check("docs: tweeëntwintig verhuisde secties, elk precies één keer",
-      [alleKoppen51.length, new Set(alleKoppen51).size], [22, 22]);
+    check("docs: de verhuisde secties staan elk precies één keer",
+      [alleKoppen51.length, new Set(alleKoppen51).size], [23, 23]);
     check("docs: de zwaarste onderwerpen staan in hun eigen bestand",
       [lees51("docs/export.md").includes("## paged.js in de printdialoog"),
        lees51("docs/databronnen.md").includes("## Datapipelines"),
@@ -1107,6 +1109,187 @@ const kantEnKlaar = (async () => {
       await wachtOpPlaatjes({ images: [] }), "klaar");
     check("plaatjeswacht: een beeld dat niet laadt levert 'traag'",
       await wachtOpPlaatjes({ images: [{ complete: false, addEventListener: noop }] }, 20), "traag");
+
+    // --- 53. Word-export (.docx) -----------------------------------------
+    // Het pakket wordt door de app zelf samengesteld: een store-only ZIP met
+    // zeven XML-delen. De checks volgen de keten van onderaf — CRC32, UTF-8,
+    // de ZIP-boekhouding, de XML-escaping, de markdown-ontleding — en lezen
+    // het archief daarna terug met een eigen centrale-map-parser. Dat laatste
+    // is de belangrijkste: het bewijst dat de offsets, de lengtes en de
+    // CRC's kloppen, wat een ZIP-lezer als Word als eerste controleert.
+    check("docx: crc32 geeft de bekende waarde voor '123456789'",
+      crc32(utf8Bytes("123456789")), 0xcbf43926);
+    check("docx: utf8Bytes codeert ASCII, twee-, drie- en vier-byte tekens",
+      [[...utf8Bytes("A")], [...utf8Bytes("é")], [...utf8Bytes("€")], utf8Bytes("😀").length],
+      [[65], [0xc3, 0xa9], [0xe2, 0x82, 0xac], 4]);
+    check("docx: xmlEsc escapet de vijf tekens en gooit stuurtekens weg",
+      xmlEsc("a&b<c>d\"e\u0007f"), "a&amp;b&lt;c&gt;d&quot;ef");
+    check("docx: mdKaal maakt van een beeld 'bijschrift: url' en van een koppeling 'tekst (url)'",
+      mdKaal("![Stroom](https://x/y.png) en [docs](https://z/d)"),
+      "Stroom: https://x/y.png en docs (https://z/d)");
+    check("docx: docxRuns splitst vet en code in eigen runs",
+      docxRuns("a **vet** b `code` c"),
+      [{ tekst: "a " }, { tekst: "vet", vet: true }, { tekst: " b " },
+        { tekst: "code", code: true }, { tekst: " c" }]);
+    // Koppelingen: een markdown-link wordt een run met een url, en een kale
+    // URL in de lopende tekst ook. Zonder dat tweede geval bleven de
+    // referentielijst en de distributeurtrackers platte tekst.
+    check("docx: docxRuns markeert een markdown-link als koppeling",
+      docxRuns("zie [docs](https://z/d)"),
+      [{ tekst: "zie " }, { tekst: "docs", url: "https://z/d" }]);
+    check("docx: docxRuns markeert een kale URL als koppeling",
+      docxRuns("https://a.b/c"),
+      [{ tekst: "https://a.b/c", url: "https://a.b/c" }]);
+    check("docx: docxRuns laat een URL in een codeblok met rust",
+      docxRuns("`https://a.b/c`"),
+      [{ tekst: "https://a.b/c", code: true }]);
+    // Cursief: één asterisk, precies zoals mdToHtml het leest. Zonder deze tak
+    // kwam de standaarddisclaimer (volledig cursief) als letterlijke
+    // sterretjes in het Word-document terecht.
+    check("docx: docxRuns maakt van *cursief* een cursieve run",
+      docxRuns("a *cur* b"),
+      [{ tekst: "a " }, { tekst: "cur", cursief: true }, { tekst: " b" }]);
+    // Genest: de CVSS-toelichting bij een oudere CVE is
+    // *Let op: **9.8 (Kritiek)***. Eén gecombineerde regex at daar de eerste
+    // asterisk van het vetpaar op en liet losse sterretjes achter; de
+    // merktekens in twee passes houden de vlaggen apart en voegen ze bij het
+    // uitpakken samen (let op de sleutelorde: die telt mee in de vergelijking).
+    check("docx: docxRuns houdt vet binnen cursief als twee vlaggen",
+      docxRuns("*Let op: **9.8 (Kritiek)***"),
+      [{ tekst: "Let op: ", cursief: true },
+        { tekst: "9.8 (Kritiek)", cursief: true, vet: true }]);
+
+    const md53 = "# Kop een\n\nAlinea met **vet** en `code`.\n\n- punt een\n- punt twee\n\n" +
+      "| CVE | CVSS |\n| --- | --- |\n| CVE-2026-5301 | 9.8 |\n\n![Stroom](https://x/y.png)\n";
+    const docx53 = buildDocx(md53);
+    // Store-only: de bestandsinhoud staat letterlijk in de bytestroom, dus
+    // een latin1-lezing volstaat om de XML terug te vinden.
+    const alsTekst53 = Array.from(docx53, (b) => String.fromCharCode(b)).join("");
+    check("docx: buildDocx levert een ZIP met de lokale-kop-handtekening",
+      [[...docx53.slice(0, 4)], ArrayBuffer.isView(docx53), docx53.length > 0],
+      [[0x50, 0x4b, 0x03, 0x04], true, true]);
+    check("docx: de document-XML bevat kop, opsomming, tabel en het beeld als bijschrift",
+      [/w:pStyle w:val="Kop1"/.test(alsTekst53),
+       /<w:numPr><w:ilvl w:val="0"\/><w:numId w:val="1"\/><\/w:numPr>/.test(alsTekst53),
+       /<w:tbl>/.test(alsTekst53),
+       alsTekst53.includes("CVE-2026-5301"),
+       // Het bijschrift staat nu als losse run vóór de koppeling, dus de
+       // aaneengesloten tekst bestaat niet meer: "Stroom: " en de URL zijn
+       // twee w:t-elementen met een w:hyperlink ertussen.
+       alsTekst53.includes("Stroom: ") && alsTekst53.includes("https://x/y.png"),
+       /<w:b\/><\/w:rPr><w:t xml:space="preserve">vet<\/w:t>/.test(alsTekst53)],
+      [true, true, true, true, true, true]);
+    // De koppeling heeft twee helften nodig: een w:hyperlink met een r:id in
+    // het document en een Relationship met TargetMode="External" in
+    // document.xml.rels. Ontbreekt de tweede, dan wijst de id nergens heen en
+    // toont Word platte tekst.
+    // Het prefix r moet op het document-element gedeclareerd zijn. Zonder die
+    // declaratie is de XML niet welgevormd en weigert Word het hele bestand
+    // ("No namespace defined for r"), ook al kloppen de hyperlink en de
+    // relatie verder. Dit is de check die die fout had moeten vangen: de
+    // hyperlink-check hieronder keek alleen naar het element zelf.
+    check("docx: het document-element declareert de r-namespace voor r:id",
+      /<w:document[^>]*xmlns:r="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships"/.test(alsTekst53),
+      true);
+    check("docx: de URL staat als w:hyperlink met een relatie-id in het document",
+      /<w:hyperlink r:id="rId3" w:history="1"><w:r><w:rPr><w:rStyle w:val="Hyperlink"\/><\/w:rPr><w:t xml:space="preserve">https:\/\/x\/y\.png<\/w:t><\/w:r><\/w:hyperlink>/.test(alsTekst53),
+      true);
+    check("docx: de relatie voor die id staat als externe hyperlink in het relatiebestand",
+      /<Relationship Id="rId3" Type="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships\/hyperlink" Target="https:\/\/x\/y\.png" TargetMode="External"\/>/.test(alsTekst53),
+      true);
+    check("docx: de tekenstijl Hyperlink bestaat, zodat een link ook zichtbaar is",
+      /<w:style w:type="character" w:styleId="Hyperlink">/.test(alsTekst53), true);
+    // Cursief in de XML: <w:i/> op de run, en gestapeld met <w:b/> als de run
+    // beide is. Dit is de controle die de oorspronkelijke fout had moeten
+    // vangen: de sterretjes stonden letterlijk in de tekst omdat er geen
+    // cursieve tak bestond.
+    const docxCursief = Array.from(buildDocx("*cursief* en *Let op: **9.8***\n"),
+      (b) => String.fromCharCode(b)).join("");
+    check("docx: cursief wordt <w:i/> en vet binnen cursief wordt <w:b/><w:i/>",
+      [/<w:i\/><\/w:rPr><w:t xml:space="preserve">cursief<\/w:t>/.test(docxCursief),
+        /<w:b\/><w:i\/><\/w:rPr><w:t xml:space="preserve">9\.8<\/w:t>/.test(docxCursief),
+        !docxCursief.includes("preserve\">*cursief")],
+      [true, true, true]);
+    check("docx: de sectie-instellingen staan als laatste kind van de body",
+      alsTekst53.includes("</w:sectPr></w:body></w:document>"), true);
+
+    // De underscorevorm. Die werd door geen van de drie renderers herkend:
+    // de preview, de tekstexports en het Word-document kenden alleen de
+    // asterisk. De woordgrens is het tweede deel van de check: een
+    // underscore midden in een woord is een naam en geen opmaak, dus
+    // "snake_case" mag niet half schuin worden.
+    check("markdown: _cursief_ en __vet__ worden ook herkend, snake_case blijft heel",
+      [/<em>cursief<\/em>/.test(mdToHtml("_cursief_ en __vet__")),
+        /<strong>vet<\/strong>/.test(mdToHtml("_cursief_ en __vet__")),
+        mdToHtml("snake_case_naam").includes("snake_case_naam"),
+        !/<em>/.test(mdToHtml("snake_case_naam"))],
+      [true, true, true, true]);
+    check("docx: de underscorevorm levert dezelfde runs als de asteriskvorm",
+      docxRuns("_cursief_ en __vet__"),
+      [{ tekst: "cursief", cursief: true }, { tekst: " en " }, { tekst: "vet", vet: true }]);
+    check("mdKaal: underscore-opmaak valt weg, een naam met underscores blijft staan",
+      [mdKaal("_cursief_ en __vet__"), mdKaal("snake_case_naam")],
+      ["cursief en vet", "snake_case_naam"]);
+
+    // Het archief teruglezen via de centrale map: dezelfde weg die een
+    // ZIP-lezer neemt, en de enige controle die de boekhouding echt dekt.
+    const lees53 = (bytes) => {
+      const u16 = (o) => bytes[o] | (bytes[o + 1] << 8);
+      const u32 = (o) => (bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24)) >>> 0;
+      const eocd = bytes.length - 22;
+      const aantal = u16(eocd + 10);
+      let p = u32(eocd + 16);
+      const uit = [];
+      for (let i = 0; i < aantal; i++) {
+        const naamLen = u16(p + 28);
+        const extraLen = u16(p + 30);
+        const commentLen = u16(p + 32);
+        const crc = u32(p + 16);
+        const lengte = u32(p + 24);
+        const lokaal = u32(p + 42);
+        const naam = String.fromCharCode(...bytes.slice(p + 46, p + 46 + naamLen));
+        const start = lokaal + 30 + u16(lokaal + 26) + u16(lokaal + 28);
+        const data = bytes.slice(start, start + lengte);
+        uit.push({ naam, crcKlopt: crc32(data) === crc, lokaalOk: u32(lokaal) === 0x04034b50 });
+        p += 46 + naamLen + extraLen + commentLen;
+      }
+      return uit;
+    };
+    const inhoud53 = lees53(docx53);
+    check("docx: de centrale map noemt de acht delen in OPC-volgorde",
+      inhoud53.map((e) => e.naam),
+      ["[Content_Types].xml", "_rels/.rels", "word/document.xml",
+        "word/_rels/document.xml.rels", "word/styles.xml", "word/numbering.xml",
+        "docProps/core.xml", "docProps/app.xml"]);
+    check("docx: elke entry heeft een lokale kop en een kloppende CRC",
+      inhoud53.every((e) => e.lokaalOk && e.crcKlopt), true);
+    check("docx: zipStore schrijft de opgegeven bestanden ongewijzigd terug",
+      (() => {
+        const bytes = zipStore([{ naam: "a.txt", data: utf8Bytes("hoi") }]);
+        const terug = lees53(bytes);
+        return [terug.length, terug[0].naam, terug[0].crcKlopt];
+      })(), [1, "a.txt", true]);
+
+    // De knop en de bedrading: staat hij in de pagina, is hij vertaald, en
+    // levert een klik een statusmelding in plaats van een stille noop?
+    check("docx: knop in index.html, handler in app.js, disabled in dezelfde route als de PDF-knoppen",
+      [/id="docx-btn"/.test(htmlSrc), /docxBtn\.addEventListener\("click", exportDocx\)/.test(src),
+       /if \(docxBtn\) docxBtn\.disabled = true;/.test(src),
+       /a\.download = `\$\{bestandsBasis\(\)\}\.docx`/.test(src)],
+      [true, true, true, true]);
+    check("docx: de knop is in beide talen vertaald",
+      [!!T("knop.docx"), !!UI_TEKSTEN.en["knop.docx"], !!T("docx.klaar"), !!UI_TEKSTEN.en["docx.fout"]],
+      [true, true, true, true]);
+    setAdvisories([]);
+    setLastMarkdown("# Test\n\nEen alinea.\n");
+    exportDocx();
+    check("docx: een klik meldt het resultaat in de statusbalk",
+      statusWrites[statusWrites.length - 1], T("docx.klaar"));
+    const na53 = statusWrites.length;
+    setLastMarkdown("");
+    exportDocx();
+    check("docx: zonder tekst gebeurt er niets",
+      statusWrites.length, na53);
   }
 
 })();
@@ -1114,4 +1297,4 @@ const kantEnKlaar = (async () => {
 // Eén ouder-test voor dit bestand; zie registreerSuite in harness.js voor de
 // TAP-registratie en de ondergrens-borg (vangt wegvallende secties; de
 // twaalf secties 26 t/m 39 zitten daar ruimschoots boven).
-registreerSuite("advisory-writer UI-suite (netwerk & meldingen)", 50, kantEnKlaar);
+registreerSuite("advisory-writer UI-suite (netwerk & meldingen)", 60, kantEnKlaar);

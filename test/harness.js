@@ -18,9 +18,10 @@
                                          html2canvas-raster, canvaslimiet,
                                          weeskop- en blokknip op de repengrens
    - test-ui-net.js      secties 26-27,  afbreekbare verzoeken, printdialoog,
-                         29-34, 36-39    timeouts, NVD-bundeling, klembord,
-                                         cooldown, compactie, parallelfase,
-                                         stroomweigering, deellink, retry
+                         29-34, 36-39,    timeouts, NVD-bundeling, klembord,
+                         51-53            cooldown, compactie, parallelfase,
+                                          stroomweigering, deellink, retry,
+                                          sneltoets, README-splitsing, docx
    - test-ui-taal.js     secties 40-45   distributeurs uitgebreid, paged.js,
                                          beschrijvingstaal, interfacetaal,
                                          EXTRA_TRACKERS-groei, tweetalige brief
@@ -76,6 +77,10 @@ const stubEl = () => {
   // remove noteert nu ook: de html2canvas-tests controleren of de verborgen
   // kopie bij een mislukte tekening daadwerkelijk wordt opgeruimd (finally).
   children: [], appendChild(c) { this.children.push(c); }, removed: false, remove() { this.removed = true; },
+  // click is een noop: de download-, JSON- en Word-handlers maken een
+  // tijdelijke <a> aan en klikken erop. Zonder deze methode struikelt een
+  // test die zo'n handler echt aanroept op een TypeError.
+  click: noop,
   getContext: () => ({ drawImage: noop }), toDataURL: () => "data:reep",
   }; };
 // In-memory opslag-stubs: LocalStorage (veldgeheugen, staatsherstel,
@@ -161,6 +166,10 @@ const sandbox = {
   sessionStorage: mkStorage(),
   location: { search: "", origin: "http://localhost:8080", pathname: "/" },
   URLSearchParams,
+  // Object-URL's voor de downloadhandlers (.md, .json, .docx): de stub geeft
+  // een vaste naam terug en doet niets bij het vrijkomen. Alleen de
+  // handlers gebruiken dit; de rest van de app raakt URL niet aan.
+  URL: { createObjectURL: () => "blob:nep", revokeObjectURL: noop },
   navigator: {},
   fetch: async () => { throw new Error("geen netwerk in test"); },
   confirm: () => false,

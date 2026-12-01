@@ -184,6 +184,25 @@ compacte vorm en de knop is in beide talen vertaald. V6: `wachtOpPlaatjes` geeft
 `"klaar"` of `"traag"` terug, beide PDF-routes melden een verstreken cap, en de
 helper is direct getest (geen beelden, en een beeld dat niet laadt).
 
+Sectie 53 dekt de Word-export (.docx), punt 18 uit de open lijst. De checks
+volgen de keten van onderaf: `crc32` tegen de bekende waarde voor `123456789`
+(0xCBF43926), `utf8Bytes` voor één-, twee-, drie- en vier-byte tekens, `xmlEsc`
+op de vijf HTML-tekens plus een stuurteken, `mdKaal` op beeld en koppeling, en
+`docxRuns` op de splitsing in vet-, cursief- en coderuns (inclusief geneste
+opmaak als `*Let op: **9.8***`, waarbij vet binnen cursief twee vlaggen houdt).
+Daarna het pakket zelf:
+`buildDocx` levert een bytestroom met de ZIP-handtekening, de document-XML bevat
+`Kop1`, een `numPr`-opsomming, een `w:tbl`, het CVE-nummer, het stroombeeld als
+bijschrift en een vet-run, en de `sectPr` staat als laatste kind van de body. Het
+belangrijkste is de terugleescontrole: een eigen parser loopt de centrale map af,
+controleert per entry de lokale-kop-handtekening en herberekent de CRC over de
+data. Daarmee is de boekhouding (offsets, lengtes, CRC's) gedekt, wat een
+ZIP-lezer als eerste controleert. Tot slot de bedrading: de knop staat in
+`index.html`, de handler is aangehangen, de knop valt in dezelfde route als de
+PDF-knoppen op slot en weer vrij, de bestandsnaam eindigt op `.docx`, beide talen
+kennen de sleutels, en een klik levert de statusmelding (en zonder tekst doet hij
+niets).
+
 ## test-cvss.js
 
 De CVSS-scorer: v3.1- en v4.0-parsing, vectoropbouw, severity-mapping en de
@@ -205,7 +224,15 @@ ronde van 2.12.2026 (diff, controle, KEV/EPSS verversen) nog eens veertien in
 `test-ui-taal.js` (secties 48-50), waarmee de suite op 387 komt. Daarna volgden
 de sneltoets en de README-splitsing (tien cases in `test-ui-net.js`, sectie 51)
 en de verbeterronde V1/V3/V4/V5/V6 (veertien cases, sectie 52), waarmee de suite
-op 411 staat. De laatste drie rondes zijn nog niet opnieuw op tijd gemeten.
+op 411 staat. Daarna kwam de Word-export (punt 18) met vijftien cases in
+`test-ui-net.js` (sectie 53); samen met de correcties uit de tussenrondes staat
+de suite daarmee op 438. De hyperlinkronde voegde zes cases toe (444), de
+r-namespace-fix één (445), en de cursiefronde drie: `docxRuns` op één asterisk,
+`docxRuns` op vet binnen cursief, en de XML-controle op `<w:i/>` en `<w:b/><w:i/>`
+samen (448). De underscoreronde voegde er drie toe: `mdToHtml` op `_cursief_`
+en `__vet__` met de woordgrens (`snake_case` blijft een naam), `docxRuns` op
+dezelfde vormen, en `mdKaal` op het strippen daarvan — waarmee de suite op 451
+staat. De laatste vijf rondes zijn nog niet opnieuw op tijd gemeten.
 
 ## Extern geverifieerd
 
